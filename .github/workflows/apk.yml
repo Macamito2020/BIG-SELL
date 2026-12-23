@@ -1,0 +1,190 @@
+name: Gerar APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Chave de assinatura (criada só na primeira vez)
+        run: |
+          if [ ! -f android-signing/debug.keystore ]; then
+            mkdir -p android-signing
+            keytool -genkeypair -keystore android-signing/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Caixa Verde"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add -f android-signing/debug.keystore
+            git commit -m "Chave de assinatura do APK"
+            git push
+          fi
+
+      - name: Adaptar a app para APK
+        run: |
+          mkdir -p src/native
+          cat > src/native/setup.ts <<'FIM_TS'
+          // Adaptações usadas apenas dentro do APK (no navegador não fazem nada).
+          import {Capacitor} from '@capacitor/core';
+          import {BleClient} from '@capacitor-community/bluetooth-le';
+          import {Directory, Filesystem} from '@capacitor/filesystem';
+          import {Share} from '@capacitor/share';
+          
+          function toBase64(blob: Blob): Promise<string> {
+            return new Promise((resolve, reject) => {
+              const r = new FileReader();
+              r.onload = () => resolve(String(r.result).split(',')[1]);
+              r.onerror = () => reject(r.error);
+              r.readAsDataURL(blob);
+            });
+          }
+          
+          async function saveAndShare(blob: Blob, name: string) {
+            const {uri} = await Filesystem.writeFile({
+              path: name,
+              data: await toBase64(blob),
+              directory: Directory.Cache,
+            });
+            await Share.share({title: name, files: [uri]});
+          }
+          
+          // PDF, CSV e JSON: o WebView ignora <a download>, por isso abre o menu Partilhar.
+          function setupDownloads() {
+            const originalClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+              if (this.download && this.href.startsWith('blob:')) {
+                const name = this.download;
+                fetch(this.href)
+                  .then((r) => r.blob())
+                  .then((b) => saveAndShare(b, name))
+                  .catch((e) => {
+                    if (!String(e?.message).toLowerCase().includes('cancel')) {
+                      alert('Não foi possível guardar o ficheiro.');
+                    }
+                  });
+                return;
+              }
+              originalClick.call(this);
+            };
+          }
+          
+          // Impressora: o WebView não tem Web Bluetooth, por isso usa o plugin nativo (BLE).
+          async function requestDevice(options: {optionalServices?: string[]}) {
+            await BleClient.initialize();
+            const found = await BleClient.requestDevice({optionalServices: options.optionalServices});
+            const id = found.deviceId;
+            let onDisconnect: () => void = () => {};
+          
+            const gatt = {
+              connected: false,
+              async connect() {
+                await BleClient.connect(id, () => {
+                  gatt.connected = false;
+                  onDisconnect();
+                });
+                gatt.connected = true;
+                return gatt;
+              },
+              disconnect() {
+                gatt.connected = false;
+                void BleClient.disconnect(id);
+              },
+              async getPrimaryServices() {
+                const services = await BleClient.getServices(id);
+                return services.map((s) => ({
+                  getCharacteristics: async () =>
+                    s.characteristics.map((c) => ({
+                      properties: c.properties,
+                      writeValueWithoutResponse: (d: Uint8Array) =>
+                        BleClient.writeWithoutResponse(id, s.uuid, c.uuid, new DataView(d.buffer, d.byteOffset, d.byteLength)),
+                      writeValueWithResponse: (d: Uint8Array) =>
+                        BleClient.write(id, s.uuid, c.uuid, new DataView(d.buffer, d.byteOffset, d.byteLength)),
+                    })),
+                }));
+              },
+              async getPrimaryService(): Promise<never> {
+                throw new Error('Serviço indisponível');
+              },
+            };
+          
+            return {
+              id,
+              name: found.name,
+              gatt,
+              addEventListener: (_event: string, listener: () => void) => {
+                onDisconnect = listener;
+              },
+            };
+          }
+          
+          if (Capacitor.isNativePlatform()) {
+            setupDownloads();
+            Object.defineProperty(navigator, 'bluetooth', {configurable: true, value: {requestDevice}});
+          }
+          FIM_TS
+          python3 <<'FIM_PY'
+          import re
+          def sub(f, a, b):
+              s = open(f).read()
+              if a not in s: raise SystemExit('Nao encontrei "%s" em %s' % (a, f))
+              open(f, 'w').write(s.replace(a, b, 1))
+          sub('src/main.tsx', "import {createRoot}", "import './native/setup';\nimport {createRoot}")
+          sub('vite.config.ts', "VitePWA({", "VitePWA({\n        disable: process.env.CAPACITOR === 'true',")
+          f = 'src/components/PWAInstallButton.tsx'
+          sub(f, "usePWAInstall();", "usePWAInstall();\n  if (Capacitor.isNativePlatform()) return null;")
+          sub(f, "import ", "import {Capacitor} from '@capacitor/core';\nimport ")
+          import json
+          json.dump({"appId": "mz.caixaverde.pdv", "appName": "Caixa Verde PDV", "webDir": "dist"}, open('capacitor.config.json', 'w'))
+          FIM_PY
+
+      - name: Instalar dependências
+        run: |
+          bun install
+          bun add @capacitor/core@^7 @capacitor/android@^7 @capacitor/filesystem@^7 @capacitor/share@^7 @capacitor-community/bluetooth-le@^7
+          bun add -d @capacitor/cli@^7
+
+      - name: Construir a app
+        run: CAPACITOR=true bun run build
+
+      - name: Criar projecto Android
+        run: |
+          npx cap add android
+          npx cap sync android
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>|' $M
+          RES=android/app/src/main/res
+          rm -rf $RES/mipmap-anydpi-v26
+          for d in $RES/mipmap-*; do
+            for n in ic_launcher ic_launcher_round ic_launcher_foreground; do
+              cp public/pwa-512x512.png $d/$n.png
+            done
+          done
+          G=android/app/build.gradle
+          sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.0.${{ github.run_number }}\"/" $G
+          mkdir -p ~/.android
+          cp android-signing/debug.keystore ~/.android/debug.keystore
+
+      - name: Compilar APK
+        run: |
+          cd android
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../caixa-verde-pdv.apk
+
+      - name: Publicar nas Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${{ github.run_number }}" caixa-verde-pdv.apk --title "Caixa Verde PDV 1.0.${{ github.run_number }}" --notes "APK para Android"
