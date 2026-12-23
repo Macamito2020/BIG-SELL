@@ -1,0 +1,6 @@
+{
+  "name": "Caixa Verde PDV",
+  "description": "Ponto de venda completo offline em português com preços em MT, gestão de stock, histórico, relatórios PDF/CSV e impressão térmica 58 mm.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
