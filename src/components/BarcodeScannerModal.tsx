@@ -2,20 +2,26 @@ import React, {useEffect, useRef, useState} from 'react';
 import {BrowserMultiFormatReader, type IScannerControls} from '@zxing/browser';
 import {Camera, CameraOff, Keyboard, X} from 'lucide-react';
 import {detectCapabilities} from '../utils/capabilities';
+import {translations, type Language} from '../types/warehouse';
 
 interface BarcodeScannerModalProps {
   open: boolean;
   title?: string;
+  lang?: Language;
   onDetected: (barcode: string) => void;
   onClose: () => void;
 }
 
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   open,
-  title = 'Ler Código de Barras',
+  title,
+  lang = 'pt',
   onDetected,
   onClose,
 }) => {
+  const t = translations[lang] || translations.pt;
+  const resolvedTitle = title ?? t.scanBarcodeTitle;
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -33,7 +39,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     try {
       controlsRef.current?.stop();
     } catch {
-      // Ignore cleanup errors from scanner loop
+      // Ignore cleanup errors
     }
     controlsRef.current = null;
 
@@ -42,7 +48,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         try {
           track.stop();
         } catch {
-          // Ignore track stop errors
+          // Ignore
         }
       });
       streamRef.current = null;
@@ -53,7 +59,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         videoRef.current.pause();
         videoRef.current.srcObject = null;
       } catch {
-        // Ignore video element cleanup errors
+        // Ignore
       }
     }
   };
@@ -64,9 +70,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setCameraError(null);
 
     if (!caps.hasCamera) {
-      setCameraError(
-        'Câmara não disponível neste aparelho ou navegador. Introduza o código manualmente abaixo.',
-      );
+      setCameraError(t.cameraUnavailable);
       return;
     }
 
@@ -85,14 +89,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           },
           audio: false,
         },
-        {
-          video: {facingMode: {ideal: 'environment'}},
-          audio: false,
-        },
-        {
-          video: true,
-          audio: false,
-        },
+        {video: {facingMode: {ideal: 'environment'}}, audio: false},
+        {video: true, audio: false},
       ];
 
       let lastError: unknown;
@@ -107,20 +105,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           }
         }
       }
-      throw lastError ?? new Error('Câmara indisponível.');
+      throw lastError ?? new Error(t.cameraStartError);
     };
 
     const startScanner = async () => {
       try {
         const stream = await acquireStream();
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+          stream.getTracks().forEach((tr) => tr.stop());
           return;
         }
 
         const videoEl = videoRef.current;
         if (!videoEl) {
-          stream.getTracks().forEach((t) => t.stop());
+          stream.getTracks().forEach((tr) => tr.stop());
           return;
         }
 
@@ -128,9 +126,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         videoEl.srcObject = stream;
         videoEl.setAttribute('playsinline', 'true');
 
-        // Using decodeFromVideoElement prevents @zxing/browser from calling
-        // track.applyConstraints({ advanced: [{ torch: false }] }) on stop,
-        // which throws DOMException: setPhotoOptions failed in Chromium/Android.
+        // Using decodeFromVideoElement avoids setPhotoOptions failed torch crash on Android/Chromium
         const controls = await reader.decodeFromVideoElement(videoEl, (result) => {
           if (cancelled || !result) return;
           const text = result.getText().trim();
@@ -162,13 +158,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           message.toLowerCase().includes('denied') ||
           message.toLowerCase().includes('notallowed')
         ) {
-          setCameraError(
-            'Permissão da câmara recusada. Pode activar nas definições ou digitar o código abaixo.',
-          );
+          setCameraError(t.cameraDenied);
         } else {
-          setCameraError(
-            'Não foi possível iniciar a câmara. Pode continuar a usar o código manual ou leitor USB.',
-          );
+          setCameraError(t.cameraStartError);
         }
       }
     };
@@ -179,7 +171,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       cancelled = true;
       stopCamera();
     };
-  }, [open, caps.hasCamera]);
+  }, [open, caps.hasCamera, t.cameraDenied, t.cameraStartError, t.cameraUnavailable]);
 
   if (!open) return null;
 
@@ -196,26 +188,26 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={title}
+      aria-label={resolvedTitle}
     >
-      <div className="w-full max-w-md rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
+      <div className="animate-modal-zoom w-full max-w-md rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-2xl">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Camera className="h-5 w-5 text-brand" />
-            <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+            <h2 className="text-lg font-bold text-slate-900">{resolvedTitle}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            aria-label="Fechar leitor"
+            aria-label={t.closeScanner}
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {!cameraError ? (
-          <div className="relative mb-4 overflow-hidden rounded-2xl bg-slate-900 aspect-[4/3]">
+          <div className="relative mb-4 aspect-[4/3] overflow-hidden rounded-2xl bg-slate-900">
             <video
               ref={videoRef}
               className="h-full w-full object-cover"
@@ -228,7 +220,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
             {starting && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-900/70 text-sm font-medium text-white">
-                A iniciar câmara...
+                {t.startingCamera}
               </div>
             )}
           </div>
@@ -245,7 +237,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           <label className="block text-sm font-semibold text-slate-700">
             <span className="inline-flex items-center gap-1.5">
               <Keyboard className="h-4 w-4 text-slate-500" />
-              Alternativa manual / leitor USB
+              {t.manualFallbackLabel}
             </span>
           </label>
           <div className="flex gap-2">
@@ -254,14 +246,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               inputMode="numeric"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Digite ou leia o código..."
+              placeholder={t.manualCodePlaceholder}
               className="h-12 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 text-slate-900 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
             />
             <button
               type="submit"
               className="h-12 shrink-0 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 active:scale-[0.98]"
             >
-              Confirmar
+              {t.confirmBtn}
             </button>
           </div>
         </form>

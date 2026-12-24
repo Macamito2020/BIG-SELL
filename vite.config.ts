@@ -28,7 +28,7 @@ export default defineConfig(() => {
           name: 'Caixa Verde PDV',
           short_name: 'Caixa Verde',
           description:
-            'Ponto de venda offline em português com preços em MT, gestão de stock, histórico, relatórios e impressão térmica 58 mm.',
+            'Controlo offline de stock e recibos para levantamento no armazém, impressão térmica Bluetooth 58 mm e calendário mensal.',
           lang: 'pt-MZ',
           theme_color: '#0f7a52',
           background_color: '#f4f6f5',

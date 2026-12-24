@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Globe,
   HardDrive,
   Printer,
   Save,
@@ -19,24 +20,30 @@ import {
   importFullBackup,
   requestPersistentStorage,
   validateBackupPayload,
-} from '../db/database';
+} from '../db/warehouseDatabase';
 import {
   bluetoothPrinter,
   type PrinterConnectionState,
 } from '../services/bluetoothPrinter';
-import {buildTestPrintEscPos} from '../services/escpos';
-import type {BackupPayload, StoreSettings} from '../types/pos';
+import {buildWarehouseTestPrintEscPos} from '../services/warehouseEscpos';
+import {
+  translations,
+  type BackupPayload,
+  type Language,
+  type WarehouseSettings,
+} from '../types/warehouse';
 import {detectCapabilities} from '../utils/capabilities';
 import {formatDateTime, toLocalDateInputValue} from '../utils/format';
 import {PWAInstallButton} from '../components/PWAInstallButton';
 
 interface SettingsViewProps {
-  settings: StoreSettings;
+  settings: WarehouseSettings;
   productsCount: number;
   salesCount: number;
   storagePersisted: boolean | null;
   onStoragePersistedChange: (val: boolean) => void;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+  lang: Language;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -46,6 +53,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   storagePersisted,
   onStoragePersistedChange,
   onNotify,
+  lang,
 }) => {
   const [storeName, setStoreName] = useState(settings.storeName);
   const [nuit, setNuit] = useState(settings.nuit);
@@ -65,6 +73,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const caps = detectCapabilities();
+  const t = translations[lang] || translations.pt;
 
   useEffect(() => {
     setStoreName(settings.storeName);
@@ -78,21 +87,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return bluetoothPrinter.subscribe(setPrinterState);
   }, []);
 
+  const handleLanguageChange = async (nextLang: Language) => {
+    if (nextLang === lang) return;
+    try {
+      await db.settings.put({
+        ...settings,
+        language: nextLang,
+      });
+      onNotify(translations[nextLang].languageSaved, 'success');
+    } catch {
+      onNotify(t.settingsSaveError, 'error');
+    }
+  };
+
   const handleSaveStore = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingStore(true);
     try {
       await db.settings.put({
         ...settings,
-        storeName: storeName.trim() || 'Caixa Verde PDV',
+        storeName: storeName.trim() || t.defaultStoreName,
         nuit: nuit.trim(),
         address: address.trim(),
         phone: phone.trim(),
-        receiptFooter: receiptFooter.trim() || 'Obrigado pela sua preferência!',
+        receiptFooter: receiptFooter.trim() || t.defaultFooter,
       });
-      onNotify('Dados do estabelecimento guardados.', 'success');
+      onNotify(t.settingsSaved, 'success');
     } catch {
-      onNotify('Erro ao guardar os dados da loja.', 'error');
+      onNotify(t.settingsSaveError, 'error');
     } finally {
       setSavingStore(false);
     }
@@ -107,9 +129,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ...settings,
         lastPrinterName: state.deviceName,
       });
-      onNotify(`Impressora "${state.deviceName || 'BLE 58mm'}" ligada.`, 'success');
+      onNotify(`${t.printerConnectedToast} (${state.deviceName || 'BLE 58mm'})`, 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao ligar impressora.';
+      const msg = err instanceof Error ? err.message : t.printerErrorToast;
       setPrinterMsg(msg);
       onNotify(msg, 'error');
     } finally {
@@ -121,11 +143,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setPrinterBusy(true);
     setPrinterMsg(null);
     try {
-      const bytes = buildTestPrintEscPos(settings);
+      const bytes = buildWarehouseTestPrintEscPos(settings, lang);
       await bluetoothPrinter.writeBytes(bytes);
-      onNotify('Teste de impressão enviado para a térmica 58 mm.', 'success');
+      onNotify(t.printTestSent, 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha no teste de impressão.';
+      const msg = err instanceof Error ? err.message : t.printTestError;
       setPrinterMsg(msg);
       onNotify(msg, 'error');
     } finally {
@@ -133,21 +155,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleToggleAutoCut = async (enabled: boolean) => {
+    try {
+      await db.settings.put({
+        ...settings,
+        printerHasAutoCut: enabled,
+      });
+      onNotify(t.printerAutoCutSaved, 'success');
+    } catch {
+      onNotify(t.settingsSaveError, 'error');
+    }
+  };
+
   const handleRequestPersist = async () => {
     const res = await requestPersistentStorage();
     onStoragePersistedChange(res.persisted);
     if (!res.supported) {
-      onNotify(
-        'Este navegador não suporta storage.persist. Faça cópias de segurança JSON regularmente.',
-        'info',
-      );
+      onNotify(t.persistenceUnsupported, 'info');
     } else if (res.persisted) {
-      onNotify('Armazenamento persistente activado neste aparelho.', 'success');
+      onNotify(t.persistenceActivated, 'success');
     } else {
-      onNotify(
-        'O navegador não garantiu persistência automática. Instale o PWA no ecrã inicial e faça cópias JSON.',
-        'info',
-      );
+      onNotify(t.persistenceStandard, 'info');
     }
   };
 
@@ -157,7 +185,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const json = JSON.stringify(payload, null, 2);
       const blob = new Blob([json], {type: 'application/json;charset=utf-8'});
       const stamp = toLocalDateInputValue(new Date());
-      const filename = `copia-caixa-verde-${stamp}.json`;
+      const filename = `copia-armazem-central-${stamp}.json`;
 
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -170,9 +198,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         URL.revokeObjectURL(url);
       }, 400);
 
-      onNotify(`Cópia de segurança exportada (${filename}).`, 'success');
+      onNotify(`${t.backupExported} (${filename})`, 'success');
     } catch {
-      onNotify('Erro ao gerar a cópia de segurança JSON.', 'error');
+      onNotify(t.backupExportError, 'error');
     }
   };
 
@@ -187,10 +215,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const validated = validateBackupPayload(parsed);
       setPendingImport(validated);
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'O ficheiro seleccionado não é válido.',
-        'error',
-      );
+      onNotify(err instanceof Error ? err.message : t.backupInvalidFile, 'error');
     }
   };
 
@@ -199,16 +224,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setImporting(true);
     try {
       await importFullBackup(pendingImport);
-      onNotify(
-        `Cópia restaurada: ${pendingImport.products.length} produtos e ${pendingImport.sales.length} vendas.`,
-        'success',
-      );
+      onNotify(t.backupRestored, 'success');
       setPendingImport(null);
     } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Erro ao importar cópia de segurança.',
-        'error',
-      );
+      onNotify(err instanceof Error ? err.message : t.backupRestoreError, 'error');
     } finally {
       setImporting(false);
     }
@@ -219,27 +238,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Definições</h1>
-            <p className="mt-0.5 text-sm text-slate-500">
-              Estabelecimento, impressora térmica 58 mm, dados offline e cópias de segurança.
-            </p>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              {t.settingsTitle}
+            </h1>
+            <p className="mt-0.5 text-sm text-slate-500">{t.settingsSubtitle}</p>
           </div>
-          <PWAInstallButton compact />
+          <PWAInstallButton compact lang={lang} />
         </div>
 
-        {/* Thermal Printer 58mm Section */}
+        {/* Language Selection (saves immediately) */}
+        <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5">
+          <div className="flex items-center gap-2.5">
+            <Globe className="h-5 w-5 text-brand" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900">{t.languageTitle}</h2>
+              <p className="text-xs text-slate-500">{t.languageDesc}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => void handleLanguageChange('pt')}
+              className={`flex h-12 items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition-all ${
+                lang === 'pt'
+                  ? 'border-brand bg-brand-50 text-brand shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {t.portuguese}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLanguageChange('en')}
+              className={`flex h-12 items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition-all ${
+                lang === 'en'
+                  ? 'border-brand bg-brand-50 text-brand shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {t.english}
+            </button>
+          </div>
+        </section>
+
+        {/* Thermal Printer 58mm */}
         <section className="rounded-2xl border border-slate-200/90 bg-white p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Printer className="h-5 w-5 text-brand" />
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Impressora Térmica 58 mm (Bluetooth BLE · ESC/POS)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Recibos e fecho de caixa sem fios em impressoras térmicas de 58 mm.
-                </p>
-              </div>
+          <div className="flex items-center gap-2.5">
+            <Printer className="h-5 w-5 text-brand" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900">{t.bluetoothPrinterTitle}</h2>
+              <p className="text-xs text-slate-500">{t.bluetoothPrinterDesc}</p>
             </div>
           </div>
 
@@ -247,12 +296,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="mt-4 flex items-start gap-3 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
               <div>
-                <p className="font-bold">Bluetooth não suportado neste navegador</p>
-                <p className="mt-1 text-xs leading-relaxed">
-                  O Safari (iPhone/iPad) e alguns navegadores não expõem Web Bluetooth. O PDV
-                  continua a funcionar normalmente: todos os recibos e fechos de caixa podem ser
-                  partilhados ou impressos em formato <strong>PDF 58 mm</strong>.
-                </p>
+                <p className="font-bold">{t.bluetoothNotSupported}</p>
+                <p className="mt-1 text-xs leading-relaxed">{t.bluetoothNotSupportedDesc}</p>
               </div>
             </div>
           ) : (
@@ -267,12 +312,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <p className="font-bold text-slate-900">
                       {printerState.connected
-                        ? `Ligada: ${printerState.deviceName || 'Impressora BLE'}`
-                        : 'Nenhuma impressora ligada'}
+                        ? `${t.printerConnected}: ${printerState.deviceName || 'BLE 58mm'}`
+                        : t.printerDisconnected}
                     </p>
                     {!printerState.connected && settings.lastPrinterName && (
                       <p className="text-xs text-slate-500">
-                        Última utilizada: {settings.lastPrinterName}
+                        {t.lastUsedPrinter}: {settings.lastPrinterName}
                       </p>
                     )}
                   </div>
@@ -284,7 +329,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() => bluetoothPrinter.disconnect()}
                     className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100"
                   >
-                    Desligar
+                    {t.disconnect}
                   </button>
                 )}
               </div>
@@ -297,7 +342,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-60"
                 >
                   <Bluetooth className="h-4 w-4" />
-                  {printerState.connected ? 'Trocar Impressora' : 'Ligar Impressora Bluetooth'}
+                  {printerState.connected ? t.changePrinter : t.connectPrinter}
                 </button>
 
                 <button
@@ -307,32 +352,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="flex h-12 items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
                 >
                   <Printer className="h-4 w-4" />
-                  {printerBusy ? 'A comunicar...' : 'Teste de Impressão'}
+                  {printerBusy ? t.communicating : t.testPrint}
                 </button>
               </div>
 
-              {printerMsg && (
-                <p className="text-xs font-medium text-amber-800">{printerMsg}</p>
-              )}
+              {printerMsg && <p className="text-xs font-medium text-amber-800">{printerMsg}</p>}
+
+              <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900">{t.printerAutoCutLabel}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{t.printerAutoCutDesc}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.printerHasAutoCut)}
+                  onChange={(e) => void handleToggleAutoCut(e.target.checked)}
+                  className="mt-1 h-5 w-5 shrink-0 rounded border-slate-300 text-brand accent-brand focus:ring-brand"
+                />
+              </label>
             </div>
           )}
         </section>
 
-        {/* Data, Storage Persist & JSON Backup */}
-        <section className="rounded-2xl border border-slate-200/90 bg-white p-5 space-y-4">
+        {/* Data & JSON Backup */}
+        <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5">
           <div className="flex items-center gap-2.5">
             <Database className="h-5 w-5 text-brand" />
             <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Dados Locais e Cópia de Segurança (JSON)
-              </h2>
+              <h2 className="text-base font-bold text-slate-900">{t.backupTitle}</h2>
               <p className="text-xs text-slate-500 tabular-nums">
-                IndexedDB local · {productsCount} produtos · {salesCount} vendas guardadas
+                {t.backupStats} · {productsCount} {t.productsTitle.toLowerCase()} · {salesCount}{' '}
+                {t.dayReceiptsCount}
               </p>
             </div>
           </div>
 
-          {/* Storage Persist Row */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3">
             <div className="flex items-center gap-2.5 text-sm">
               {storagePersisted ? (
@@ -342,14 +396,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
               <div>
                 <p className="font-bold text-slate-900">
-                  {storagePersisted
-                    ? 'Armazenamento persistente protegido'
-                    : 'Armazenamento local padrão'}
+                  {storagePersisted ? t.persistentStorageOn : t.persistentStorageOff}
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 tabular-nums">
                   {settings.lastBackupAt
-                    ? `Última cópia JSON: ${formatDateTime(settings.lastBackupAt)}`
-                    : 'Ainda não foi feita nenhuma cópia de segurança JSON.'}
+                    ? `${t.lastBackupLabel}: ${formatDateTime(settings.lastBackupAt)}`
+                    : t.noBackupYet}
                 </p>
               </div>
             </div>
@@ -357,14 +409,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleRequestPersist()}
-                className="h-10 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                className="h-10 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800"
               >
-                Pedir Persistência
+                {t.requestPersistence}
               </button>
             )}
           </div>
 
-          {/* Export & Import Buttons */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
@@ -372,7 +423,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand-700"
             >
               <Download className="h-4 w-4" />
-              Exportar Cópia Completa (JSON)
+              {t.exportBackupBtn}
             </button>
 
             <button
@@ -381,7 +432,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 hover:bg-slate-50"
             >
               <Upload className="h-4 w-4" />
-              Importar Cópia (JSON)
+              {t.importBackupBtn}
             </button>
             <input
               ref={fileInputRef}
@@ -393,101 +444,102 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {pendingImport && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 space-y-3">
-              <div className="font-bold">Confirmar restauro da cópia de segurança?</div>
+            <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+              <div className="font-bold">{t.confirmRestoreTitle}</div>
               <p className="text-xs leading-relaxed tabular-nums">
-                Ficheiro exportado em{' '}
-                <strong>{formatDateTime(pendingImport.exportedAt)}</strong> contendo{' '}
-                <strong>{pendingImport.products.length} produtos</strong> e{' '}
-                <strong>{pendingImport.sales.length} vendas</strong>. Os dados actuais deste
-                aparelho serão substituídos.
+                {t.confirmRestoreDesc} ({pendingImport.products.length}{' '}
+                {t.productsTitle.toLowerCase()}, {pendingImport.sales.length} {t.dayReceiptsCount})
               </p>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setPendingImport(null)}
-                  className="h-10 rounded-xl border border-amber-300 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  className="h-10 rounded-xl border border-amber-300 bg-white px-4 text-xs font-bold text-slate-700"
                 >
-                  Cancelar
+                  {t.cancel}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleConfirmImport()}
                   disabled={importing}
-                  className="h-10 rounded-xl bg-amber-700 px-4 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-60"
+                  className="h-10 rounded-xl bg-amber-700 px-4 text-xs font-bold text-white disabled:opacity-60"
                 >
-                  {importing ? 'A restaurar...' : 'Substituir e Restaurar'}
+                  {importing ? t.restoring : t.confirmRestoreBtn}
                 </button>
               </div>
             </div>
           )}
         </section>
 
-        {/* Store Profile for Receipts */}
+        {/* Store Profile */}
         <form
           onSubmit={handleSaveStore}
-          className="rounded-2xl border border-slate-200/90 bg-white p-5 space-y-4"
+          className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5"
         >
           <div className="flex items-center gap-2.5">
             <Store className="h-5 w-5 text-brand" />
             <div>
-              <h2 className="text-base font-bold text-slate-900">Dados do Recibo e Loja</h2>
-              <p className="text-xs text-slate-500">
-                Aparecem no cabeçalho e rodapé dos recibos 58 mm e relatórios PDF.
-              </p>
+              <h2 className="text-base font-bold text-slate-900">{t.storeProfileTitle}</h2>
+              <p className="text-xs text-slate-500">{t.storeProfileDesc}</p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-                Nome da Loja
+                {t.storeNameLabel}
               </label>
               <input
                 type="text"
                 value={storeName}
                 onChange={(e) => setStoreName(e.target.value)}
-                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-sm font-semibold text-slate-700">NUIT</label>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                {t.nuitLabel}
+              </label>
               <input
                 type="text"
                 value={nuit}
                 onChange={(e) => setNuit(e.target.value)}
-                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 tabular-nums focus:border-brand focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-sm font-semibold text-slate-700">Morada</label>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                {t.addressLabel}
+              </label>
               <input
                 type="text"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-sm font-semibold text-slate-700">Telefone</label>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                {t.phoneInputLabel}
+              </label>
               <input
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
               />
             </div>
           </div>
 
           <div>
             <label className="mb-1.5 block text-sm font-semibold text-slate-700">
-              Mensagem de Rodapé do Recibo
+              {t.footerLabel}
             </label>
             <input
               type="text"
               value={receiptFooter}
               onChange={(e) => setReceiptFooter(e.target.value)}
-              className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+              className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
             />
           </div>
 
@@ -497,34 +549,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 disabled:opacity-60"
           >
             <Save className="h-4 w-4" />
-            {savingStore ? 'A guardar...' : 'Guardar Dados da Loja'}
+            {savingStore ? t.saving : t.saveSettings}
           </button>
         </form>
 
-        {/* Device Capabilities Summary */}
+        {/* Device Compatibility Summary */}
         <section className="rounded-2xl border border-slate-200/90 bg-white p-5">
-          <h2 className="text-base font-bold text-slate-900">Compatibilidade deste Aparelho</h2>
+          <h2 className="text-base font-bold text-slate-900">{t.compatibilityTitle}</h2>
           <div className="mt-3 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
             {[
+              {label: t.compatCamera, ok: caps.hasCamera, fallback: t.compatCameraFallback},
               {
-                label: 'Câmara (código de barras)',
-                ok: caps.hasCamera,
-                fallback: 'Alternativa activa: digitação manual / leitor USB',
-              },
-              {
-                label: 'Web Bluetooth (térmica 58 mm)',
+                label: t.compatBluetooth,
                 ok: caps.hasBluetooth,
-                fallback: 'Alternativa activa: recibo PDF 58 mm',
+                fallback: t.compatBluetoothFallback,
               },
+              {label: t.compatShare, ok: caps.hasFileShare, fallback: t.compatShareFallback},
               {
-                label: 'Partilha nativa de PDF',
-                ok: caps.hasFileShare,
-                fallback: 'Alternativa activa: descarga directa do PDF',
-              },
-              {
-                label: 'Armazenamento persistente',
+                label: t.compatPersist,
                 ok: Boolean(storagePersisted),
-                fallback: 'Use cópia de segurança JSON diária',
+                fallback: t.compatPersistFallback,
               },
             ].map((row) => (
               <div
@@ -539,7 +583,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div>
                   <div className="font-semibold text-slate-900">{row.label}</div>
                   <div className="text-xs text-slate-500">
-                    {row.ok ? 'Disponível' : row.fallback}
+                    {row.ok ? t.compatAvailable : row.fallback}
                   </div>
                 </div>
               </div>
