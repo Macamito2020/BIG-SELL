@@ -33,6 +33,7 @@ import {
   type WarehouseSale,
 } from './types/warehouse';
 import {useOnlineStatus, usePWAUpdate} from './hooks/usePWAUpdate';
+import {createBackupPdf, shareOrDownloadPdf} from './services/pdfService';
 import {toLocalDateInputValue} from './utils/format';
 import {PosView} from './views/PosView';
 import {ProductsView} from './views/ProductsView';
@@ -207,6 +208,27 @@ export default function App() {
     );
   }, []);
 
+  const handleSetQty = useCallback(
+    (productId: number, rawQty: number) => {
+      const target = Math.floor(rawQty);
+      if (!Number.isFinite(target) || target < 1) return;
+      setCart((prev) =>
+        prev.map((item) => {
+          if (item.productId !== productId) return item;
+          if (target > item.maxStock) {
+            notify(
+              `${t.stockLimitReached} "${item.name}" (${item.maxStock} ${t.unitShort}).`,
+              'error',
+            );
+            return {...item, quantity: item.maxStock};
+          }
+          return {...item, quantity: target};
+        }),
+      );
+    },
+    [notify, t.stockLimitReached, t.unitShort],
+  );
+
   const handleRemoveItem = useCallback((productId: number) => {
     setCart((prev) => prev.filter((item) => item.productId !== productId));
   }, []);
@@ -250,20 +272,15 @@ export default function App() {
   const handleQuickBackupNow = async () => {
     try {
       const payload = await exportFullBackup();
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: 'application/json;charset=utf-8',
-      });
+      const doc = createBackupPdf(payload, lang);
       const stamp = toLocalDateInputValue(new Date());
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `copia-armazem-central-${stamp}.json`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }, 400);
+      const filename = `copia-armazem-central-${stamp}.pdf`;
+      await shareOrDownloadPdf(
+        doc,
+        filename,
+        `${t.backupTitle} — ${stamp}`,
+        true,
+      );
       notify(t.backupExported, 'success');
     } catch {
       notify(t.backupExportError, 'error');
@@ -430,6 +447,7 @@ export default function App() {
               cart={cart}
               onAddToCart={handleAddToCart}
               onUpdateQty={handleUpdateQty}
+              onSetQty={handleSetQty}
               onRemoveItem={handleRemoveItem}
               onClearCart={handleClearCart}
               onSaleCompleted={handleSaleCompleted}
@@ -471,11 +489,13 @@ export default function App() {
           {section === 'reports' && (
             <ReportsView
               sales={sales}
+              settings={settings}
               onOpenReceipt={(sale) => {
                 setReceiptModalSale(sale);
                 setReceiptIsNewSale(false);
               }}
               onOpenProductDetail={setDetailProductId}
+              onNotify={notify}
               lang={lang}
             />
           )}

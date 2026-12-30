@@ -13,8 +13,10 @@ import {
 import {detectCapabilities} from '../utils/capabilities';
 import {formatDateShort, formatTimeShort} from '../utils/format';
 import {bluetoothPrinter} from '../services/bluetoothPrinter';
-import {buildWarehouseReceiptEscPos} from '../services/warehouseEscpos';
+import {buildWarehouseReceiptRasterEscPos} from '../services/warehouseEscpos';
+import {getReceiptFontConfig} from '../services/receiptFonts';
 import {shareOrDownloadPdf} from '../services/pdfService';
+import {ReceiptPreviewCard} from './ReceiptPreviewCard';
 
 interface ReceiptModalProps {
   sale: WarehouseSale | null;
@@ -48,13 +50,19 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const warehouseName = resolveWarehouseDisplayName(settings, lang);
   const footerText = resolveReceiptFooterText(settings, lang);
   const formattedDateTime = `${formatDateShort(sale.createdAt)} · ${formatTimeShort(sale.createdAt)}`;
+  const fontCfg = getReceiptFontConfig(settings.receiptFont);
 
   const handleBluetoothPrint = async () => {
     setPrinterError(null);
     setPrinting(true);
     try {
-      const payload = buildWarehouseReceiptEscPos(sale, settings, lang, !isNewSale);
-      await bluetoothPrinter.writeBytes(payload);
+      const payload = await buildWarehouseReceiptRasterEscPos(
+        sale,
+        settings,
+        lang,
+        !isNewSale,
+      );
+      await bluetoothPrinter.writeBytes(payload, {chunkDelayMs: 8});
       onNotify(`${receiptNum} ${t.receiptSentToPrinter}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t.receiptPdfError;
@@ -72,40 +80,32 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const right = pageWidth - marginX;
     const contentWidth = right - left;
     const center = pageWidth / 2;
+    const pdfFont = fontCfg.pdfFont;
 
     let y = 3.2;
 
-    // 1. CAIXA VERDE
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(10.5);
+    // 1. Warehouse name
+    doc.setFont(pdfFont, 'bold');
+    doc.setFontSize(9.5);
+    const storeLines = doc.splitTextToSize(warehouseName, contentWidth) as string[];
     y += 3.2;
     if (draw) {
       doc.setTextColor(0, 0, 0);
-      doc.text('CAIXA VERDE', center, y, {align: 'center'});
-    }
-
-    // 2. Warehouse name
-    doc.setFont('courier', 'normal');
-    doc.setFontSize(8.2);
-    const storeLines = doc.splitTextToSize(warehouseName, contentWidth) as string[];
-    y += 3.4;
-    if (draw) {
-      doc.setTextColor(30, 30, 30);
       doc.text(storeLines, center, y, {align: 'center'});
     }
-    y += (storeLines.length - 1) * 3.1;
+    y += (storeLines.length - 1) * 3.3;
 
     // Optional voided notice / reprint tag (compact)
     if (sale.status === 'voided') {
       y += 3.6;
-      doc.setFont('courier', 'bold');
+      doc.setFont(pdfFont, 'bold');
       doc.setFontSize(8);
       if (draw) {
         doc.setTextColor(185, 28, 28);
         doc.text(`*** ${t.voidedReceiptBanner} ***`, center, y, {align: 'center'});
       }
       if (sale.voidReason) {
-        doc.setFont('courier', 'normal');
+        doc.setFont(pdfFont, 'normal');
         doc.setFontSize(7);
         const reasonLines = doc.splitTextToSize(
           `${t.reasonLabel}: ${sale.voidReason}`,
@@ -118,7 +118,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       if (draw) doc.setTextColor(0, 0, 0);
     } else if (!isNewSale) {
       y += 3.2;
-      doc.setFont('courier', 'bold');
+      doc.setFont(pdfFont, 'bold');
       doc.setFontSize(6.8);
       if (draw) {
         doc.setTextColor(70, 70, 70);
@@ -133,7 +133,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     if (draw) {
       doc.setFillColor(0, 0, 0);
       doc.rect(left, bannerTop, contentWidth, bannerHeight, 'F');
-      doc.setFont('courier', 'normal');
+      doc.setFont(pdfFont, 'bold');
       doc.setFontSize(8);
       doc.setTextColor(255, 255, 255);
       doc.text(t.receiptBannerText, center, bannerTop + bannerHeight / 2 + 1.1, {
@@ -143,13 +143,13 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
     y = bannerTop + bannerHeight;
 
-    // 4. Very large receipt number (Courier bold, scaled to fit cleanly)
+    // 4. Very large receipt number (scaled to fit cleanly)
     const numFontSize =
       receiptNum.length <= 6 ? 27 : receiptNum.length <= 8 ? 22 : receiptNum.length <= 10 ? 18 : 13;
     const numBaselineOffset = numFontSize * 0.25;
     y += numBaselineOffset + 2.0;
     if (draw) {
-      doc.setFont('courier', 'bold');
+      doc.setFont(pdfFont, 'bold');
       doc.setFontSize(numFontSize);
       doc.setTextColor(0, 0, 0);
       doc.text(receiptNum, center, y, {align: 'center'});
@@ -157,7 +157,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
     // 5. Date & time centered
     y += 3.8;
-    doc.setFont('courier', 'normal');
+    doc.setFont(pdfFont, 'normal');
     doc.setFontSize(7.2);
     if (draw) {
       doc.setTextColor(55, 55, 55);
@@ -179,7 +179,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     doc.setFontSize(7.8);
     let maxQtyWidth = 0;
     for (const item of sale.items) {
-      doc.setFont('courier', 'bold');
+      doc.setFont(pdfFont, 'bold');
       const w = doc.getTextWidth(`${item.quantity}×`);
       if (w > maxQtyWidth) maxQtyWidth = w;
     }
@@ -192,14 +192,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     for (let i = 0; i < sale.items.length; i++) {
       const item = sale.items[i];
       const qtyStr = `${item.quantity}×`;
-      doc.setFont('courier', 'normal');
+      doc.setFont(pdfFont, 'normal');
       const nameLines = doc.splitTextToSize(item.name, nameMaxWidth) as string[];
 
       if (draw) {
-        doc.setFont('courier', 'bold');
+        doc.setFont(pdfFont, 'bold');
         doc.setTextColor(0, 0, 0);
         doc.text(qtyStr, left, y);
-        doc.setFont('courier', 'normal');
+        doc.setFont(pdfFont, settings.receiptFont === 'heavy' ? 'bold' : 'normal');
         doc.setTextColor(25, 25, 25);
         doc.text(nameLines, nameX, y);
       }
@@ -222,7 +222,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
 
     // 9. Footer (no trailing blank lines)
-    doc.setFont('courier', 'normal');
+    doc.setFont(pdfFont, 'normal');
     doc.setFontSize(6.9);
     const footerLines = doc.splitTextToSize(footerText, contentWidth) as string[];
     y += 3.5;
@@ -308,78 +308,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* 58mm Model B Receipt Visual Preview */}
         <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
-          <div className="mx-auto max-w-[270px] rounded-md border border-slate-200 bg-white px-4 py-3 font-mono text-black shadow-sm">
-            {/* CAIXA VERDE + Warehouse */}
-            <div className="text-center leading-tight">
-              <div className="text-[15px] font-bold tracking-[0.06em]">CAIXA VERDE</div>
-              <div className="mt-0.5 text-[12px] text-slate-700">{warehouseName}</div>
-            </div>
-
-            {sale.status === 'voided' ? (
-              <div className="mt-2 border border-red-600 bg-red-50 px-2 py-1 text-center text-[11px] font-bold text-red-700">
-                *** {t.voidedReceiptBanner} ***
-                {sale.voidReason && (
-                  <div className="mt-0.5 font-normal text-red-600">
-                    {t.reasonLabel}: {sale.voidReason}
-                  </div>
-                )}
-              </div>
-            ) : !isNewSale ? (
-              <div className="mt-1.5 text-center text-[10px] font-bold tracking-wider text-slate-500">
-                {t.reprintNotice}
-              </div>
-            ) : null}
-
-            {/* Solid black banner */}
-            <div className="mt-2.5 bg-black py-1.5 text-center text-[11px] font-normal tracking-[0.12em] text-white">
-              {t.receiptBannerText}
-            </div>
-
-            {/* Huge receipt number */}
-            <div className="py-2 text-center text-[42px] font-normal leading-none tracking-[0.08em] text-black tabular-nums">
-              {receiptNum}
-            </div>
-
-            {/* Date & time */}
-            <div className="pb-2 text-center text-[10.5px] text-slate-600 tabular-nums">
-              {formattedDateTime}
-            </div>
-
-            {/* Dashed divider */}
-            <div className="border-t border-dashed border-black" />
-
-            {/* Items: qty x name */}
-            <ul className="space-y-1.5 py-2.5 text-[12px] leading-snug">
-              {sale.items.map((item, idx) => (
-                <li key={`${item.productId}-${idx}`} className="flex items-start gap-2">
-                  <span className="min-w-[2.4rem] shrink-0 font-bold text-black tabular-nums">
-                    {item.quantity}×
-                  </span>
-                  {onProductClick ? (
-                    <button
-                      type="button"
-                      onClick={() => onProductClick(item.productId)}
-                      className="min-w-0 flex-1 break-words text-left text-slate-900 hover:text-brand"
-                    >
-                      {item.name}
-                    </button>
-                  ) : (
-                    <span className="min-w-0 flex-1 break-words text-slate-900">
-                      {item.name}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-
-            {/* Dashed divider */}
-            <div className="border-t border-dashed border-black" />
-
-            {/* Footer */}
-            <div className="pt-2 text-center text-[10.5px] leading-tight text-slate-700">
-              {footerText}
-            </div>
-          </div>
+          <ReceiptPreviewCard
+            sale={sale}
+            settings={settings}
+            lang={lang}
+            isNewSale={isNewSale}
+            fontStyle={settings.receiptFont}
+            onProductClick={onProductClick}
+          />
 
           {!caps.hasBluetooth && (
             <div className="mt-3 flex items-start gap-2.5 rounded-xl bg-slate-100 p-3 text-xs text-slate-700">

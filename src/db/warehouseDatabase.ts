@@ -2,6 +2,7 @@ import Dexie, {type Table} from 'dexie';
 import type {Sale as LegacySale, StoreSettings as LegacySettings} from '../types/pos';
 import {
   extractReceiptSequence,
+  normalizeReceiptFont,
   translations,
   type BackupPayload,
   type Language,
@@ -27,6 +28,7 @@ export const DEFAULT_WAREHOUSE_SETTINGS: WarehouseSettings = {
   seeded: true,
   migratedFromLegacy: false,
   printerHasAutoCut: false,
+  receiptFont: 'default',
 };
 
 class WarehouseDB extends Dexie {
@@ -724,6 +726,7 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
       id: 'store',
       receiptCounter: maxSeq,
       language: incomingSettings.language === 'en' ? 'en' : 'pt',
+      receiptFont: normalizeReceiptFont(incomingSettings.receiptFont),
       seeded: true,
     },
     products,

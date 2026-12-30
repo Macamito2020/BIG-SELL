@@ -32,6 +32,7 @@ interface PosViewProps {
   cart: WarehouseCartItem[];
   onAddToCart: (product: WarehouseProduct) => void;
   onUpdateQty: (productId: number, delta: number) => void;
+  onSetQty: (productId: number, quantity: number) => void;
   onRemoveItem: (productId: number) => void;
   onClearCart: () => void;
   onSaleCompleted: (sale: WarehouseSale) => void;
@@ -44,12 +45,85 @@ interface PosViewProps {
 
 const ALL_CATEGORY = '__ALL__';
 
+const CartQtyInput: React.FC<{
+  value: number;
+  maxStock: number;
+  productName: string;
+  onCommit: (qty: number) => void;
+}> = ({value, maxStock, productName, onCommit}) => {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digitsOnly = e.target.value.replace(/\D/g, '');
+    if (digitsOnly === '') {
+      setDraft('');
+      return;
+    }
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDraft('');
+      return;
+    }
+    if (parsed > maxStock) {
+      setDraft(String(maxStock));
+      onCommit(parsed);
+      return;
+    }
+    setDraft(String(parsed));
+    onCommit(parsed);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const parsed = Number.parseInt(draft, 10);
+    if (!draft || !Number.isFinite(parsed) || parsed <= 0) {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(parsed, maxStock);
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      value={draft}
+      onFocus={(e) => {
+        setFocused(true);
+        e.currentTarget.select();
+      }}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        }
+      }}
+      aria-label={productName}
+      className="h-10 w-14 rounded-xl border border-slate-200 bg-white px-1 text-center font-bold text-slate-900 tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+    />
+  );
+};
+
 export const PosView: React.FC<PosViewProps> = ({
   products,
   sales,
   cart,
   onAddToCart,
   onUpdateQty,
+  onSetQty,
   onRemoveItem,
   onClearCart,
   onSaleCompleted,
@@ -384,9 +458,12 @@ export const PosView: React.FC<PosViewProps> = ({
                     >
                       <Minus className="h-4 w-4" />
                     </button>
-                    <span className="w-8 text-center text-sm font-bold text-slate-900 tabular-nums">
-                      {item.quantity}
-                    </span>
+                    <CartQtyInput
+                      value={item.quantity}
+                      maxStock={item.maxStock}
+                      productName={item.name}
+                      onCommit={(qty) => onSetQty(item.productId, qty)}
+                    />
                     <button
                       type="button"
                       onClick={() => onUpdateQty(item.productId, 1)}

@@ -172,7 +172,10 @@ class BluetoothPrinterService {
     this.emit();
   }
 
-  async writeBytes(data: Uint8Array): Promise<void> {
+  async writeBytes(
+    data: Uint8Array,
+    options?: {chunkDelayMs?: number},
+  ): Promise<void> {
     if (!this.device?.gatt?.connected || !this.characteristic) {
       await this.connect();
     }
@@ -182,20 +185,28 @@ class BluetoothPrinterService {
       throw new Error('Impressora Bluetooth não ligada.');
     }
 
+    const delayMs = options?.chunkDelayMs ?? 18;
+
     // Send in conservative 20-byte chunks for Android 8 BLE compatibility
     const chunkSize = 20;
     for (let offset = 0; offset < data.length; offset += chunkSize) {
       const slice = data.slice(offset, offset + chunkSize);
       if (char.properties.writeWithoutResponse && char.writeValueWithoutResponse) {
         await char.writeValueWithoutResponse(slice);
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       } else if (char.writeValueWithResponse) {
         await char.writeValueWithResponse(slice);
+        await new Promise((resolve) => setTimeout(resolve, Math.min(delayMs, 4)));
       } else if (char.writeValue) {
         await char.writeValue(slice);
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
       } else {
         throw new Error('A característica BLE não suporta escrita.');
       }
-      await new Promise((resolve) => setTimeout(resolve, 18));
     }
   }
 }

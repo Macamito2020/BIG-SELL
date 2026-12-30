@@ -1,12 +1,28 @@
 import {jsPDF} from 'jspdf';
 import type {Sale, StoreSettings} from '../types/pos';
 import {
+  formatReceiptNumberPadded,
+  resolveWarehouseDisplayName,
+  translations,
+  type BackupPayload,
+  type Language,
+  type WarehouseSale,
+  type WarehouseSettings,
+} from '../types/warehouse';
+import {
   formatDateTime,
   formatMT,
+  formatTimeShort,
   paymentMethodLabel,
   toLocalDateInputValue,
 } from '../utils/format';
 import type {ReportSummary} from './reports';
+
+function isCapacitorNativePlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as Window & {Capacitor?: {isNativePlatform?: () => boolean}}).Capacitor;
+  return Boolean(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+}
 
 function safeDownloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -17,9 +33,11 @@ function safeDownloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {
-    document.body.removeChild(a);
+    if (a.parentNode) {
+      document.body.removeChild(a);
+    }
     URL.revokeObjectURL(url);
-  }, 500);
+  }, 5000);
 }
 
 export async function shareOrDownloadPdf(
@@ -30,10 +48,19 @@ export async function shareOrDownloadPdf(
 ): Promise<'shared' | 'downloaded'> {
   const blob = doc.output('blob');
 
+  // Inside native Capacitor APK/iOS wrapper, trigger <a download href="blob:"> so native setup
+  // saves the PDF via Filesystem.writeFile and opens Share.share immediately.
+  if (isCapacitorNativePlatform()) {
+    safeDownloadBlob(blob, filename);
+    return 'shared';
+  }
+
   if (preferShare && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     try {
       const file = new File([blob], filename, {type: 'application/pdf'});
-      if (typeof navigator.canShare === 'function' && navigator.canShare({files: [file]})) {
+      const canShareFile =
+        typeof navigator.canShare !== 'function' || navigator.canShare({files: [file]});
+      if (canShareFile) {
         await navigator.share({
           title,
           text: title,
@@ -502,4 +529,499 @@ export function exportReportCsv(summary: ReportSummary, salesInPeriod: Sale[]) {
   const blob = new Blob([csvContent], {type: 'text/csv;charset=utf-8;'});
   const stamp = toLocalDateInputValue(new Date());
   safeDownloadBlob(blob, `relatorio-caixa-verde-${stamp}.csv`);
+}
+
+interface SaleWithOptionalDelivery extends WarehouseSale {
+  deliveryStatus?: string;
+  estadoEntrega?: string;
+  deliveryState?: string;
+}
+
+function getOptionalDeliveryStatus(sale: WarehouseSale): string | null {
+  const ext = sale as SaleWithOptionalDelivery;
+  const raw = ext.deliveryStatus ?? ext.estadoEntrega ?? ext.deliveryState;
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.trim();
+  }
+  return null;
+}
+
+export function createDailyWarehouseReportPdf(options: {
+  displayDate: string;
+  sales: WarehouseSale[];
+  settings: WarehouseSettings;
+  lang: Language;
+}): jsPDF {
+  const {displayDate, sales, settings, lang} = options;
+  const t = translations[lang] || translations.pt;
+  const warehouseName = resolveWarehouseDisplayName(settings, lang);
+
+  const sortedSales = [...sales].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+
+  const validSales = sortedSales.filter((s) => s.status !== 'voided');
+  const voidedSales = sortedSales.filter((s) => s.status === 'voided');
+  const totalValidUnits = validSales.reduce(
+    (sum, s) => sum + s.items.reduce((acc, item) => acc + item.quantity, 0),
+    0,
+  );
+
+  const doc = new jsPDF({orientation: 'portrait', unit: 'mm', format: 'a4'});
+  const margin = 15;
+  const pageWidth = 210;
+  const pageHeight = 297;
+  const right = pageWidth - margin;
+  const contentWidth = pageWidth - margin * 2;
+  let y = 16;
+
+  const ensureSpace = (neededHeight: number) => {
+    if (y + neededHeight > pageHeight - 16) {
+      doc.addPage();
+      y = 16;
+    }
+  };
+
+  // Header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 122, 82);
+  doc.text(`CAIXA VERDE · ${warehouseName}`, margin, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `${t.dailyReportIssuedAt} ${formatDateTime(new Date().toISOString())}`,
+    right,
+    y,
+    {align: 'right'},
+  );
+  y += 6.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${t.dailyReportTitle} — ${displayDate}`, margin, y);
+  y += 4;
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(margin, y, right, y);
+  y += 7;
+
+  // Summary KPI boxes (units & receipts only — NO prices)
+  const boxGap = 4;
+  const boxW = (contentWidth - boxGap * 2) / 3;
+  const summaryBoxes = [
+    {label: t.dailyReportValidReceipts, value: String(validSales.length)},
+    {label: t.dailyReportTotalUnits, value: `${totalValidUnits} ${t.unitShort}`},
+    {label: t.dailyReportVoidedReceipts, value: String(voidedSales.length)},
+  ];
+
+  summaryBoxes.forEach((box, idx) => {
+    const x = margin + idx * (boxW + boxGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, y, boxW, 16, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(box.label, x + 3.5, y + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(15, 23, 42);
+    doc.text(box.value, x + 3.5, y + 12.2);
+  });
+
+  y += 22;
+
+  if (sortedSales.length === 0) {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(margin, y, contentWidth, 24, 2.5, 2.5, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(t.dailyReportNoSales, pageWidth / 2, y + 13.5, {align: 'center'});
+    y += 30;
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${t.sectionReceipts} (${sortedSales.length})`, margin, y);
+    y += 5;
+
+    for (const sale of sortedSales) {
+      const receiptBig = formatReceiptNumberPadded(sale.receiptNumber, sale.sequenceNumber);
+      const timeText = formatTimeShort(sale.createdAt);
+      const isVoided = sale.status === 'voided';
+      const deliveryStatus = getOptionalDeliveryStatus(sale);
+      const receiptUnits = sale.items.reduce((sum, i) => sum + i.quantity, 0);
+
+      // Estimate card height so it avoids awkward splits
+      const estimatedItemLines = sale.items.reduce((sum, item) => {
+        const lines = doc.splitTextToSize(item.name, contentWidth - 36) as string[];
+        return sum + Math.max(1, lines.length);
+      }, 0);
+      const estimatedHeight = 18 + estimatedItemLines * 4.5 + (deliveryStatus || isVoided ? 5 : 0);
+      ensureSpace(Math.min(estimatedHeight, 60));
+
+      // Receipt header bar
+      doc.setFillColor(isVoided ? 254 : 241, isVoided ? 242 : 245, isVoided ? 242 : 249);
+      doc.setDrawColor(isVoided ? 252 : 226, isVoided ? 165 : 232, isVoided ? 165 : 240);
+      doc.roundedRect(margin, y, contentWidth, 8.5, 1.5, 1.5, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(isVoided ? 185 : 15, isVoided ? 28 : 122, isVoided ? 28 : 82);
+      doc.text(`${t.receiptNoShort} ${receiptBig}`, margin + 3, y + 5.6);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`${sale.receiptNumber} · ${timeText}`, margin + 48, y + 5.6);
+
+      const statusLabel = isVoided ? t.dailyReportStatusVoided : t.dailyReportStatusValid;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(isVoided ? 185 : 15, isVoided ? 28 : 23, isVoided ? 28 : 42);
+      doc.text(statusLabel, right - 3, y + 5.6, {align: 'right'});
+
+      y += 11;
+
+      if (deliveryStatus) {
+        ensureSpace(6);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(`${t.dailyReportDeliveryStatus}: ${deliveryStatus}`, margin + 3, y);
+        y += 4.6;
+      }
+
+      if (isVoided && sale.voidReason) {
+        ensureSpace(6);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(185, 28, 28);
+        const reasonLines = doc.splitTextToSize(
+          `${t.reasonLabel}: ${sale.voidReason}`,
+          contentWidth - 6,
+        ) as string[];
+        doc.text(reasonLines, margin + 3, y);
+        y += reasonLines.length * 4;
+      }
+
+      // Column subheader
+      ensureSpace(6);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(t.productCol, margin + 3, y);
+      doc.text(t.qtyCol, right - 3, y, {align: 'right'});
+      y += 1.8;
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin + 3, y, right - 3, y);
+      y += 4;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(15, 23, 42);
+      for (const item of sale.items) {
+        const nameLines = doc.splitTextToSize(item.name, contentWidth - 36) as string[];
+        ensureSpace(nameLines.length * 4.4 + 2);
+        doc.text(nameLines, margin + 3, y);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`${item.quantity} ${t.unitShort}`, right - 3, y, {align: 'right'});
+        doc.setFont('helvetica', 'normal');
+        y += nameLines.length * 4.4;
+      }
+
+      // Receipt unit total
+      ensureSpace(7);
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin + 3, y, right - 3, y);
+      y += 4;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(51, 65, 85);
+      doc.text(`${t.dailyReportReceiptTotalUnits}:`, margin + 3, y);
+      doc.text(`${receiptUnits} ${t.unitShort}`, right - 3, y, {align: 'right'});
+      y += 7;
+    }
+
+    // Grand total block
+    ensureSpace(14);
+    doc.setFillColor(238, 249, 244);
+    doc.setDrawColor(173, 227, 203);
+    doc.roundedRect(margin, y, contentWidth, 11, 2, 2, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 122, 82);
+    doc.text(t.dailyReportTotalUnits, margin + 4, y + 7);
+    doc.text(`${totalValidUnits} ${t.unitShort}`, right - 4, y + 7, {align: 'right'});
+  }
+
+  // Page numbers
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `${t.dailyReportPage} ${p} ${t.dailyReportOf} ${pageCount}`,
+      pageWidth / 2,
+      pageHeight - 8,
+      {align: 'center'},
+    );
+  }
+
+  return doc;
+}
+
+const BACKUP_MARKER_START = 'CAIXA_VERDE_BACKUP_V1:';
+const BACKUP_MARKER_END = ':END_CAIXA_VERDE_BACKUP_V1';
+
+function encodeUtf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function decodeBase64ToUtf8(base64: string): string {
+  const clean = base64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+export function createBackupPdf(payload: BackupPayload, lang: Language): jsPDF {
+  const t = translations[lang] || translations.pt;
+  const warehouseName = resolveWarehouseDisplayName(payload.settings, lang);
+  const doc = new jsPDF({orientation: 'portrait', unit: 'mm', format: 'a4'});
+
+  const margin = 15;
+  const pageWidth = 210;
+  const pageHeight = 297;
+  const right = pageWidth - margin;
+  const contentWidth = pageWidth - margin * 2;
+  let y = 16;
+
+  const ensureSpace = (needed: number) => {
+    if (y + needed > pageHeight - 16) {
+      doc.addPage();
+      y = 16;
+    }
+  };
+
+  // Header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 122, 82);
+  doc.text(`CAIXA VERDE · ${warehouseName}`, margin, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(formatDateTime(payload.exportedAt), right, y, {align: 'right'});
+  y += 6.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    lang === 'en' ? 'Backup Copy (Restorable PDF)' : 'Cópia de Segurança (PDF Restaurável)',
+    margin,
+    y,
+  );
+  y += 4;
+
+  doc.setDrawColor(203, 213, 225);
+  doc.line(margin, y, right, y);
+  y += 7;
+
+  // Summary boxes
+  const boxGap = 4;
+  const boxW = (contentWidth - boxGap * 2) / 3;
+  const kpis = [
+    {label: t.productsTitle, value: String(payload.products.length)},
+    {label: t.sectionReceipts, value: String(payload.sales.length)},
+    {
+      label: lang === 'en' ? 'History logs' : 'Registos de histórico',
+      value: String(payload.auditLogs.length),
+    },
+  ];
+  kpis.forEach((box, idx) => {
+    const x = margin + idx * (boxW + boxGap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, y, boxW, 16, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(box.label, x + 3.5, y + 5.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(15, 23, 42);
+    doc.text(box.value, x + 3.5, y + 12.2);
+  });
+  y += 22;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  const note =
+    lang === 'en'
+      ? 'This PDF contains the full offline backup embedded inside its metadata. Use "Import Backup (PDF)" in Settings to restore.'
+      : 'Este PDF contém a cópia de segurança completa incorporada nos metadados. Use "Importar Cópia (PDF)" nas Definições para restaurar.';
+  const noteLines = doc.splitTextToSize(note, contentWidth) as string[];
+  doc.text(noteLines, margin, y);
+  y += noteLines.length * 4 + 4;
+
+  // Products table (no prices)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${t.productsTitle} (${payload.products.length})`, margin, y);
+  y += 5;
+
+  if (payload.products.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(lang === 'en' ? 'No products.' : 'Sem produtos.', margin, y);
+    y += 6;
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(t.productCol, margin, y);
+    doc.text(lang === 'en' ? 'Category' : 'Categoria', margin + 88, y);
+    doc.text(t.availableStock, right - 22, y, {align: 'right'});
+    doc.text(lang === 'en' ? 'Status' : 'Estado', right, y, {align: 'right'});
+    y += 1.8;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(margin, y, right, y);
+    y += 4;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    for (const p of payload.products) {
+      const nameLines = doc.splitTextToSize(p.name, 84) as string[];
+      ensureSpace(nameLines.length * 4 + 2);
+      doc.text(nameLines, margin, y);
+      doc.text((p.category || '').slice(0, 22), margin + 88, y);
+      doc.text(`${p.stock} ${t.unitShort}`, right - 22, y, {align: 'right'});
+      doc.text(
+        p.active ? (lang === 'en' ? 'Active' : 'Activo') : (lang === 'en' ? 'Archived' : 'Arquivado'),
+        right,
+        y,
+        {align: 'right'},
+      );
+      y += nameLines.length * 4 + 0.6;
+    }
+  }
+
+  y += 5;
+  ensureSpace(14);
+
+  // Sales summary table (no prices)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${t.sectionReceipts} (${payload.sales.length})`, margin, y);
+  y += 5;
+
+  if (payload.sales.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(t.dailyReportNoSales, margin, y);
+    y += 6;
+  } else {
+    const sorted = [...payload.sales].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+    for (const s of sorted) {
+      const itemsText = s.items.map((i) => `${i.quantity}x ${i.name}`).join(', ');
+      const lines = doc.splitTextToSize(itemsText, contentWidth - 6) as string[];
+      ensureSpace(6 + lines.length * 3.8);
+
+      const bigNum = formatReceiptNumberPadded(s.receiptNumber, s.sequenceNumber);
+      const statusLabel =
+        s.status === 'voided' ? t.dailyReportStatusVoided : t.dailyReportStatusValid;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(s.status === 'voided' ? 185 : 15, s.status === 'voided' ? 28 : 122, s.status === 'voided' ? 28 : 82);
+      doc.text(`${t.receiptNoShort} ${bigNum} · ${formatDateTime(s.createdAt)}`, margin, y);
+      doc.setTextColor(s.status === 'voided' ? 185 : 51, s.status === 'voided' ? 28 : 65, s.status === 'voided' ? 28 : 85);
+      doc.text(statusLabel, right, y, {align: 'right'});
+      y += 3.8;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(51, 65, 85);
+      doc.text(lines, margin + 3, y);
+      y += lines.length * 3.7 + 2;
+    }
+  }
+
+  // Page numbers
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `${t.dailyReportPage} ${p} ${t.dailyReportOf} ${pageCount}`,
+      pageWidth / 2,
+      pageHeight - 8,
+      {align: 'center'},
+    );
+  }
+
+  // Embed exact lossless BackupPayload inside valid XMP XML metadata stream (stays inside xref/%%EOF)
+  const serialized = JSON.stringify(payload);
+  const b64 = encodeUtf8ToBase64(serialized);
+  const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:cvb="urn:caixaverde:backup:v1"><cvb:payload>${BACKUP_MARKER_START}${b64}${BACKUP_MARKER_END}</cvb:payload></rdf:Description></rdf:RDF></x:xmpmeta>`;
+  doc.addMetadata(xmp, true);
+
+  return doc;
+}
+
+export async function extractBackupDataFromPdf(file: File): Promise<unknown> {
+  const buffer = await file.arrayBuffer();
+  const raw = new TextDecoder('latin1').decode(buffer);
+
+  const startIdx = raw.indexOf(BACKUP_MARKER_START);
+  if (startIdx < 0) {
+    throw new Error(
+      'Este ficheiro PDF não contém uma cópia de segurança válida do Caixa Verde.',
+    );
+  }
+
+  const dataStart = startIdx + BACKUP_MARKER_START.length;
+  const endIdx = raw.indexOf(BACKUP_MARKER_END, dataStart);
+  if (endIdx < 0) {
+    throw new Error('Os dados de cópia de segurança neste PDF estão incompletos ou corrompidos.');
+  }
+
+  const base64Payload = raw.slice(dataStart, endIdx);
+  const jsonText = decodeBase64ToUtf8(base64Payload);
+  return JSON.parse(jsonText);
 }

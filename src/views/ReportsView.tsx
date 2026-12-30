@@ -6,26 +6,34 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   PackagePlus,
   Printer,
   Receipt,
   RotateCcw,
 } from 'lucide-react';
-import {db} from '../db/warehouseDatabase';
+import {db, DEFAULT_WAREHOUSE_SETTINGS} from '../db/warehouseDatabase';
+import {
+  createDailyWarehouseReportPdf,
+  shareOrDownloadPdf,
+} from '../services/pdfService';
 import {
   formatLargeReceiptNumber,
   translations,
   type Language,
   type ProductAuditLog,
   type WarehouseSale,
+  type WarehouseSettings,
 } from '../types/warehouse';
 import {formatDateShort, formatTimeShort, toLocalDateInputValue} from '../utils/format';
 
 interface ReportsViewProps {
   sales: WarehouseSale[];
+  settings?: WarehouseSettings;
   onOpenReceipt: (sale: WarehouseSale) => void;
   onOpenProductDetail: (productId: number) => void;
+  onNotify?: (msg: string, tone?: 'success' | 'error' | 'info') => void;
   lang: Language;
 }
 
@@ -38,8 +46,10 @@ interface DayFlags {
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   sales,
+  settings = DEFAULT_WAREHOUSE_SETTINGS,
   onOpenReceipt,
   onOpenProductDetail,
+  onNotify,
   lang,
 }) => {
   const t = translations[lang] || translations.pt;
@@ -50,6 +60,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
   const [selectedDayStr, setSelectedDayStr] = useState<string>(todayStr);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Live query so calendar immediately reflects any creation, edit, stock entry, sale, or void
   const allAudits = useLiveQuery(() => db.auditLogs.toArray(), [], [] as ProductAuditLog[]);
@@ -195,6 +206,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const getProductLabel = (log: ProductAuditLog) =>
     productNameMap.get(log.productId) || log.productName || `#${log.productId}`;
+
+  const handleExportDailyPdf = async () => {
+    setExportingPdf(true);
+    try {
+      const doc = createDailyWarehouseReportPdf({
+        displayDate: selectedDisplayDate,
+        sales: selectedDayData.sales,
+        settings,
+        lang,
+      });
+      const filename = `relatorio-diario-${selectedDayStr}.pdf`;
+      const title = `${t.dailyReportTitle} — ${selectedDisplayDate}`;
+      await shareOrDownloadPdf(doc, filename, title, true);
+      onNotify?.(t.dailyReportPdfSuccess, 'success');
+    } catch {
+      onNotify?.(t.dailyReportPdfError, 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   return (
     <div className="pos-scroll flex-1 overflow-y-auto p-4 pb-24 md:p-6 md:pb-8">
@@ -346,7 +377,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
         {/* Selected Day Details */}
         <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
             <div className="flex items-center gap-2.5">
               <CalendarIcon className="h-5 w-5 text-brand" />
               <div>
@@ -359,6 +390,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </p>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleExportDailyPdf()}
+              disabled={exportingPdf}
+              className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {exportingPdf ? t.exportingPdf : t.exportPdf}
+            </button>
           </div>
 
           {selectedDayData.totalEvents === 0 ? (

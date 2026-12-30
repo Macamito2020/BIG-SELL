@@ -1,14 +1,16 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
   Bluetooth,
   BluetoothConnected,
+  Check,
   CheckCircle2,
   Database,
   Download,
   Globe,
   HardDrive,
   Printer,
+  Receipt,
   Save,
   ShieldCheck,
   Store,
@@ -25,16 +27,30 @@ import {
   bluetoothPrinter,
   type PrinterConnectionState,
 } from '../services/bluetoothPrinter';
-import {buildWarehouseTestPrintEscPos} from '../services/warehouseEscpos';
+import {buildWarehouseTestPrintRasterEscPos} from '../services/warehouseEscpos';
 import {
+  createBackupPdf,
+  extractBackupDataFromPdf,
+  shareOrDownloadPdf,
+} from '../services/pdfService';
+import {
+  getReceiptFontConfig,
+  getReceiptFontLabel,
+  RECEIPT_FONT_ORDER,
+} from '../services/receiptFonts';
+import {createSampleReceiptSale} from '../services/receiptRaster';
+import {
+  normalizeReceiptFont,
   translations,
   type BackupPayload,
   type Language,
+  type ReceiptFontStyle,
   type WarehouseSettings,
 } from '../types/warehouse';
 import {detectCapabilities} from '../utils/capabilities';
 import {formatDateTime, toLocalDateInputValue} from '../utils/format';
 import {PWAInstallButton} from '../components/PWAInstallButton';
+import {ReceiptPreviewCard} from '../components/ReceiptPreviewCard';
 
 interface SettingsViewProps {
   settings: WarehouseSettings;
@@ -62,6 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [receiptFooter, setReceiptFooter] = useState(settings.receiptFooter);
   const [savingStore, setSavingStore] = useState(false);
 
+  const savedReceiptFont = normalizeReceiptFont(settings.receiptFont);
+  const [draftReceiptFont, setDraftReceiptFont] = useState<ReceiptFontStyle>(savedReceiptFont);
+  const [savingFont, setSavingFont] = useState(false);
+
   const [printerState, setPrinterState] = useState<PrinterConnectionState>(
     bluetoothPrinter.getState(),
   );
@@ -74,6 +94,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const caps = detectCapabilities();
   const t = translations[lang] || translations.pt;
+  const sampleSale = useMemo(() => createSampleReceiptSale(lang), [lang]);
 
   useEffect(() => {
     setStoreName(settings.storeName);
@@ -81,6 +102,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAddress(settings.address);
     setPhone(settings.phone);
     setReceiptFooter(settings.receiptFooter);
+    setDraftReceiptFont(normalizeReceiptFont(settings.receiptFont));
   }, [settings]);
 
   useEffect(() => {
@@ -143,8 +165,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setPrinterBusy(true);
     setPrinterMsg(null);
     try {
-      const bytes = buildWarehouseTestPrintEscPos(settings, lang);
-      await bluetoothPrinter.writeBytes(bytes);
+      const bytes = await buildWarehouseTestPrintRasterEscPos(
+        settings,
+        lang,
+        draftReceiptFont,
+      );
+      await bluetoothPrinter.writeBytes(bytes, {chunkDelayMs: 8});
       onNotify(t.printTestSent, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t.printTestError;
@@ -152,6 +178,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onNotify(msg, 'error');
     } finally {
       setPrinterBusy(false);
+    }
+  };
+
+  const handleSaveReceiptFont = async () => {
+    setSavingFont(true);
+    try {
+      await db.settings.put({
+        ...settings,
+        receiptFont: draftReceiptFont,
+      });
+      onNotify(t.receiptFontSavedToast, 'success');
+    } catch {
+      onNotify(t.settingsSaveError, 'error');
+    } finally {
+      setSavingFont(false);
     }
   };
 
@@ -179,25 +220,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleExportJson = async () => {
+  const handleExportPdfBackup = async () => {
     try {
       const payload = await exportFullBackup();
-      const json = JSON.stringify(payload, null, 2);
-      const blob = new Blob([json], {type: 'application/json;charset=utf-8'});
+      const doc = createBackupPdf(payload, lang);
       const stamp = toLocalDateInputValue(new Date());
-      const filename = `copia-armazem-central-${stamp}.json`;
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }, 400);
-
+      const filename = `copia-armazem-central-${stamp}.pdf`;
+      await shareOrDownloadPdf(
+        doc,
+        filename,
+        `${t.backupTitle} — ${stamp}`,
+        true,
+      );
       onNotify(`${t.backupExported} (${filename})`, 'success');
     } catch {
       onNotify(t.backupExportError, 'error');
@@ -210,8 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!file) return;
 
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
+      const parsed = await extractBackupDataFromPdf(file);
       const validated = validateBackupPayload(parsed);
       setPendingImport(validated);
     } catch (err) {
@@ -374,6 +407,96 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </section>
 
+        {/* Receipt Font Style + Live Preview before saving */}
+        <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Receipt className="h-5 w-5 text-brand" />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {t.receiptSectionTitle} · {t.receiptFontTitle}
+                </h2>
+                <p className="text-xs text-slate-500">{t.receiptFontDesc}</p>
+              </div>
+            </div>
+            {draftReceiptFont === savedReceiptFont && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {t.receiptFontSavedBadge}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
+            {RECEIPT_FONT_ORDER.map((styleId) => {
+              const cfg = getReceiptFontConfig(styleId);
+              const selected = draftReceiptFont === styleId;
+              const label = getReceiptFontLabel(styleId, lang);
+              return (
+                <button
+                  key={styleId}
+                  type="button"
+                  onClick={() => setDraftReceiptFont(styleId)}
+                  className={`flex min-h-[62px] flex-col items-start justify-between rounded-xl border-2 px-3 py-2.5 text-left transition-all ${
+                    selected
+                      ? 'border-brand bg-brand-50/70 text-brand shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-1.5">
+                    <span
+                      className="text-sm leading-tight"
+                      style={{fontFamily: cfg.cssFamily, fontWeight: cfg.brandWeight}}
+                    >
+                      {label}
+                    </span>
+                    {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
+                  </div>
+                  <span
+                    className="mt-1 text-xs text-slate-500 tabular-nums"
+                    style={{fontFamily: cfg.cssFamily, fontWeight: cfg.bodyWeight}}
+                  >
+                    000128 · 10×
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Model B Receipt Preview BEFORE saving */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-100/80 p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {t.receiptFontPreviewLabel}
+              </span>
+              {draftReceiptFont !== savedReceiptFont && (
+                <span className="text-xs font-semibold text-amber-800">
+                  {t.receiptFontPendingSave}
+                </span>
+              )}
+            </div>
+            <ReceiptPreviewCard
+              sale={sampleSale}
+              settings={settings}
+              lang={lang}
+              isNewSale={true}
+              fontStyle={draftReceiptFont}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => void handleSaveReceiptFont()}
+              disabled={savingFont || draftReceiptFont === savedReceiptFont}
+              className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+            >
+              <Save className="h-4 w-4" />
+              {savingFont ? t.saving : t.receiptFontSaveBtn}
+            </button>
+          </div>
+        </section>
+
         {/* Data & JSON Backup */}
         <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5">
           <div className="flex items-center gap-2.5">
@@ -419,7 +542,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => void handleExportJson()}
+              onClick={() => void handleExportPdfBackup()}
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand-700"
             >
               <Download className="h-4 w-4" />
@@ -437,7 +560,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/json,.json"
+              accept="application/pdf,.pdf"
               onChange={(e) => void handleSelectImportFile(e)}
               className="hidden"
             />

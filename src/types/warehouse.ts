@@ -25,10 +25,13 @@ export interface WarehouseProduct extends Product {
   initialStock?: number;
 }
 
+export type ReceiptFontStyle = 'default' | 'mono' | 'serif' | 'condensed' | 'heavy';
+
 export interface WarehouseSettings extends StoreSettings {
   language: Language;
   migratedFromLegacy?: boolean;
   printerHasAutoCut?: boolean;
+  receiptFont?: ReceiptFontStyle;
 }
 
 export interface WarehouseSaleItem {
@@ -263,6 +266,22 @@ export interface TranslationStrings {
   dayReceiptsCount: string;
   dayEventsCount: string;
   tapReceiptHint: string;
+  exportPdf: string;
+  exportingPdf: string;
+  dailyReportTitle: string;
+  dailyReportPdfSuccess: string;
+  dailyReportPdfError: string;
+  dailyReportNoSales: string;
+  dailyReportValidReceipts: string;
+  dailyReportVoidedReceipts: string;
+  dailyReportTotalUnits: string;
+  dailyReportReceiptTotalUnits: string;
+  dailyReportDeliveryStatus: string;
+  dailyReportStatusValid: string;
+  dailyReportStatusVoided: string;
+  dailyReportPage: string;
+  dailyReportOf: string;
+  dailyReportIssuedAt: string;
 
   // ReceiptModal & ESC/POS & PDF
   receiptTitle: string;
@@ -326,6 +345,19 @@ export interface TranslationStrings {
   printerAutoCutLabel: string;
   printerAutoCutDesc: string;
   printerAutoCutSaved: string;
+  receiptSectionTitle: string;
+  receiptFontTitle: string;
+  receiptFontDesc: string;
+  receiptFontPreviewLabel: string;
+  receiptFontPendingSave: string;
+  receiptFontSaveBtn: string;
+  receiptFontSavedBadge: string;
+  receiptFontSavedToast: string;
+  receiptFontDefaultName: string;
+  receiptFontMonoName: string;
+  receiptFontSerifName: string;
+  receiptFontCondensedName: string;
+  receiptFontHeavyName: string;
   backupTitle: string;
   backupStats: string;
   persistentStorageOn: string;
@@ -411,8 +443,8 @@ export const translations: Record<Language, TranslationStrings> = {
     updateAvailable: 'Nova versão disponível. Actualizar agora?',
     later: 'Mais tarde',
     updateNow: 'Actualizar',
-    dailyBackupReminder: 'Lembrete diário: guarde uma cópia de segurança (JSON) dos seus dados.',
-    exportJson: 'Exportar JSON',
+    dailyBackupReminder: 'Lembrete diário: guarde uma cópia de segurança (PDF) dos seus dados.',
+    exportJson: 'Exportar PDF',
     remindTomorrow: 'Lembrar amanhã',
     close: 'Fechar',
     cancel: 'Cancelar',
@@ -597,6 +629,22 @@ export const translations: Record<Language, TranslationStrings> = {
     dayReceiptsCount: 'recibo(s)',
     dayEventsCount: 'movimento(s)',
     tapReceiptHint: 'Toque num recibo para ver os detalhes e reimprimir.',
+    exportPdf: 'Exportar PDF',
+    exportingPdf: 'A gerar PDF...',
+    dailyReportTitle: 'Relatório Diário',
+    dailyReportPdfSuccess: 'Relatório diário em PDF pronto.',
+    dailyReportPdfError: 'Erro ao gerar relatório diário em PDF.',
+    dailyReportNoSales: 'Sem vendas registadas neste dia.',
+    dailyReportValidReceipts: 'Recibos válidos',
+    dailyReportVoidedReceipts: 'Recibos anulados',
+    dailyReportTotalUnits: 'Total de unidades',
+    dailyReportReceiptTotalUnits: 'Total do recibo',
+    dailyReportDeliveryStatus: 'Estado da entrega',
+    dailyReportStatusValid: 'Válido',
+    dailyReportStatusVoided: 'Anulado',
+    dailyReportPage: 'Página',
+    dailyReportOf: 'de',
+    dailyReportIssuedAt: 'Emitido em',
 
     receiptTitle: 'Recibo',
     receiptNoShort: 'RECIBO Nº',
@@ -658,20 +706,33 @@ export const translations: Record<Language, TranslationStrings> = {
     printerAutoCutLabel: 'A impressora tem corte automático',
     printerAutoCutDesc: 'Avança só o necessário antes de cortar. Se desligado, não envia o comando de corte.',
     printerAutoCutSaved: 'Definição de corte automático guardada.',
-    backupTitle: 'Dados Locais e Cópia de Segurança (JSON)',
+    receiptSectionTitle: 'Recibo',
+    receiptFontTitle: 'Fonte do Recibo',
+    receiptFontDesc: 'Escolha entre 5 estilos guardados offline no aparelho. Na impressora térmica Bluetooth, o recibo sai igual em imagem (raster ESC/POS).',
+    receiptFontPreviewLabel: 'Pré-visualização do recibo (Modelo B)',
+    receiptFontPendingSave: 'Pré-visualização activa — toque em Guardar para aplicar.',
+    receiptFontSaveBtn: 'Guardar Preferência',
+    receiptFontSavedBadge: 'Preferência guardada no aparelho',
+    receiptFontSavedToast: 'Fonte do recibo guardada com sucesso.',
+    receiptFontDefaultName: 'Padrão',
+    receiptFontMonoName: 'Monoespaçada',
+    receiptFontSerifName: 'Serifada',
+    receiptFontCondensedName: 'Condensada',
+    receiptFontHeavyName: 'Negrito forte',
+    backupTitle: 'Dados Locais e Cópia de Segurança (PDF)',
     backupStats: 'IndexedDB offline',
     persistentStorageOn: 'Armazenamento persistente protegido',
     persistentStorageOff: 'Armazenamento local padrão',
-    lastBackupLabel: 'Última cópia JSON',
-    noBackupYet: 'Ainda não foi feita nenhuma cópia de segurança JSON.',
+    lastBackupLabel: 'Última cópia PDF',
+    noBackupYet: 'Ainda não foi feita nenhuma cópia de segurança PDF.',
     requestPersistence: 'Pedir Persistência',
     persistenceActivated: 'Armazenamento persistente activado neste aparelho.',
-    persistenceStandard: 'O navegador não garantiu persistência automática. Faça cópias JSON regularmente.',
-    persistenceUnsupported: 'Este navegador não suporta storage.persist. Faça cópias JSON regularmente.',
-    exportBackupBtn: 'Exportar Cópia Completa (JSON)',
-    importBackupBtn: 'Importar Cópia (JSON)',
-    backupExported: 'Cópia de segurança exportada.',
-    backupExportError: 'Erro ao gerar a cópia de segurança JSON.',
+    persistenceStandard: 'O navegador não garantiu persistência automática. Faça cópias PDF regularmente.',
+    persistenceUnsupported: 'Este navegador não suporta storage.persist. Faça cópias PDF regularmente.',
+    exportBackupBtn: 'Exportar Cópia Completa (PDF)',
+    importBackupBtn: 'Importar Cópia (PDF)',
+    backupExported: 'Cópia de segurança PDF exportada.',
+    backupExportError: 'Erro ao gerar a cópia de segurança PDF.',
     confirmRestoreTitle: 'Confirmar restauro da cópia de segurança?',
     confirmRestoreDesc: 'Os dados actuais deste aparelho serão substituídos pelo ficheiro seleccionado.',
     confirmRestoreBtn: 'Substituir e Restaurar',
@@ -697,7 +758,7 @@ export const translations: Record<Language, TranslationStrings> = {
     compatShare: 'Partilha nativa de PDF',
     compatShareFallback: 'Alternativa activa: descarga directa do PDF',
     compatPersist: 'Armazenamento persistente',
-    compatPersistFallback: 'Use cópia de segurança JSON diária',
+    compatPersistFallback: 'Use cópia de segurança PDF diária',
     compatAvailable: 'Disponível',
 
     cameraUnavailable: 'Câmara não disponível neste aparelho ou navegador. Introduza o código manualmente abaixo.',
@@ -738,8 +799,8 @@ export const translations: Record<Language, TranslationStrings> = {
     updateAvailable: 'New version available. Update now?',
     later: 'Later',
     updateNow: 'Update',
-    dailyBackupReminder: 'Daily reminder: export a JSON backup copy of your data.',
-    exportJson: 'Export JSON',
+    dailyBackupReminder: 'Daily reminder: export a PDF backup copy of your data.',
+    exportJson: 'Export PDF',
     remindTomorrow: 'Remind tomorrow',
     close: 'Close',
     cancel: 'Cancel',
@@ -924,6 +985,22 @@ export const translations: Record<Language, TranslationStrings> = {
     dayReceiptsCount: 'receipt(s)',
     dayEventsCount: 'event(s)',
     tapReceiptHint: 'Tap a receipt to view details and reprint.',
+    exportPdf: 'Export PDF',
+    exportingPdf: 'Generating PDF...',
+    dailyReportTitle: 'Daily Report',
+    dailyReportPdfSuccess: 'Daily PDF report ready.',
+    dailyReportPdfError: 'Error generating daily PDF report.',
+    dailyReportNoSales: 'No sales recorded on this day.',
+    dailyReportValidReceipts: 'Valid receipts',
+    dailyReportVoidedReceipts: 'Voided receipts',
+    dailyReportTotalUnits: 'Total units',
+    dailyReportReceiptTotalUnits: 'Receipt total',
+    dailyReportDeliveryStatus: 'Delivery status',
+    dailyReportStatusValid: 'Valid',
+    dailyReportStatusVoided: 'Voided',
+    dailyReportPage: 'Page',
+    dailyReportOf: 'of',
+    dailyReportIssuedAt: 'Issued on',
 
     receiptTitle: 'Receipt',
     receiptNoShort: 'RECEIPT NO.',
@@ -985,20 +1062,33 @@ export const translations: Record<Language, TranslationStrings> = {
     printerAutoCutLabel: 'Printer has auto-cutter',
     printerAutoCutDesc: 'Advances just enough to clear the blade before cutting. When off, no cut command is sent.',
     printerAutoCutSaved: 'Auto-cutter setting saved.',
-    backupTitle: 'Local Data & Backup (JSON)',
+    receiptSectionTitle: 'Receipt',
+    receiptFontTitle: 'Receipt Font',
+    receiptFontDesc: 'Choose from 5 offline font styles saved on device. Bluetooth thermal printing renders this exact look as an ESC/POS raster image.',
+    receiptFontPreviewLabel: 'Receipt preview (Model B)',
+    receiptFontPendingSave: 'Preview active — tap Save to apply.',
+    receiptFontSaveBtn: 'Save Preference',
+    receiptFontSavedBadge: 'Preference saved on device',
+    receiptFontSavedToast: 'Receipt font style saved.',
+    receiptFontDefaultName: 'Default',
+    receiptFontMonoName: 'Monospace',
+    receiptFontSerifName: 'Serif',
+    receiptFontCondensedName: 'Condensed',
+    receiptFontHeavyName: 'Heavy Bold',
+    backupTitle: 'Local Data & Backup (PDF)',
     backupStats: 'Offline IndexedDB',
     persistentStorageOn: 'Persistent storage protected',
     persistentStorageOff: 'Standard local storage',
-    lastBackupLabel: 'Last JSON backup',
-    noBackupYet: 'No JSON backup created yet.',
+    lastBackupLabel: 'Last PDF backup',
+    noBackupYet: 'No PDF backup created yet.',
     requestPersistence: 'Request Persistence',
     persistenceActivated: 'Persistent storage enabled on this device.',
-    persistenceStandard: 'The browser did not grant automatic persistence. Export JSON backups regularly.',
-    persistenceUnsupported: 'This browser does not support storage.persist. Export JSON backups regularly.',
-    exportBackupBtn: 'Export Full Backup (JSON)',
-    importBackupBtn: 'Import Backup (JSON)',
-    backupExported: 'Backup exported successfully.',
-    backupExportError: 'Error exporting JSON backup.',
+    persistenceStandard: 'The browser did not grant automatic persistence. Export PDF backups regularly.',
+    persistenceUnsupported: 'This browser does not support storage.persist. Export PDF backups regularly.',
+    exportBackupBtn: 'Export Full Backup (PDF)',
+    importBackupBtn: 'Import Backup (PDF)',
+    backupExported: 'PDF backup exported successfully.',
+    backupExportError: 'Error exporting PDF backup.',
     confirmRestoreTitle: 'Confirm backup restore?',
     confirmRestoreDesc: 'Current data on this device will be replaced by the selected file.',
     confirmRestoreBtn: 'Replace & Restore',
@@ -1024,7 +1114,7 @@ export const translations: Record<Language, TranslationStrings> = {
     compatShare: 'Native PDF sharing',
     compatShareFallback: 'Active fallback: direct PDF download',
     compatPersist: 'Persistent storage',
-    compatPersistFallback: 'Use daily JSON backup',
+    compatPersistFallback: 'Use daily PDF backup',
     compatAvailable: 'Available',
 
     cameraUnavailable: 'Camera unavailable on this device or browser. Enter the barcode manually below.',
@@ -1110,6 +1200,19 @@ export function resolveWarehouseDisplayName(
     return t.defaultStoreName;
   }
   return raw;
+}
+
+export function normalizeReceiptFont(value?: string): ReceiptFontStyle {
+  if (
+    value === 'default' ||
+    value === 'mono' ||
+    value === 'serif' ||
+    value === 'condensed' ||
+    value === 'heavy'
+  ) {
+    return value;
+  }
+  return 'default';
 }
 
 export function resolveReceiptFooterText(

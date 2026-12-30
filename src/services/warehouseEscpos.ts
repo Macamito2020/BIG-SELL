@@ -181,13 +181,12 @@ export function buildWarehouseReceiptEscPos(
   const footerText = resolveReceiptFooterText(settings, activeLang);
   const dateTimeText = `${formatDateShort(sale.createdAt)} - ${formatTimeShort(sale.createdAt)}`;
 
-  // 1. Header: CAIXA VERDE + Warehouse name (tight spacing)
-  b.align('center').lineSpacing(26);
-  b.bold(true).size(2, 1).line('CAIXA VERDE');
-  b.resetSize().bold(false);
+  // 1. Header: Warehouse name (tight spacing)
+  b.align('center').lineSpacing(26).bold(true);
   for (const l of wrapLines(warehouseName)) {
     b.line(l);
   }
+  b.bold(false);
 
   if (sale.status === 'voided') {
     b.bold(true).line(`*** ${t.voidedReceiptBanner} ***`).bold(false);
@@ -254,6 +253,29 @@ export function buildWarehouseReceiptEscPos(
   return b.build();
 }
 
+export async function buildWarehouseReceiptRasterEscPos(
+  sale: WarehouseSale,
+  settings: WarehouseSettings,
+  lang?: Language,
+  isReprint = false,
+  fontOverride?: import('../types/warehouse').ReceiptFontStyle,
+): Promise<Uint8Array> {
+  const {buildWarehouseReceiptRasterEscPos: buildRaster} = await import('./receiptRaster');
+  return buildRaster(sale, settings, lang, isReprint, fontOverride);
+}
+
+export async function buildWarehouseTestPrintRasterEscPos(
+  settings: WarehouseSettings,
+  lang?: Language,
+  fontOverride?: import('../types/warehouse').ReceiptFontStyle,
+): Promise<Uint8Array> {
+  const activeLang: Language = lang ?? settings.language ?? 'pt';
+  const {buildWarehouseReceiptRasterEscPos: buildRaster, createSampleReceiptSale} = await import(
+    './receiptRaster'
+  );
+  return buildRaster(createSampleReceiptSale(activeLang), settings, activeLang, false, fontOverride);
+}
+
 export function buildWarehouseTestPrintEscPos(
   settings: WarehouseSettings,
   lang?: Language,
@@ -263,9 +285,7 @@ export function buildWarehouseTestPrintEscPos(
   const warehouseName = resolveWarehouseDisplayName(settings, activeLang);
   const b = new EscPosBuilder().init();
 
-  b.align('center').lineSpacing(26);
-  b.bold(true).size(2, 1).line('CAIXA VERDE');
-  b.resetSize().bold(false).line(warehouseName);
+  b.align('center').lineSpacing(26).bold(true).line(warehouseName).bold(false);
   b.align('left').lineSpacing(30);
   b.inverse(true).bold(true).line(centerInWidth(t.printTestTitle)).bold(false).inverse(false);
   b.resetLineSpacing().align('center').bold(true).size(4, 4).line('000128');
