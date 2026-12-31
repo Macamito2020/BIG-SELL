@@ -3,6 +3,7 @@ import {
   translations,
   type Language,
   type ReceiptFontSize,
+  type ReceiptFontStyle,
   type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
@@ -298,9 +299,18 @@ export async function buildWarehouseReceiptRasterEscPos(
   isReprint = false,
   templateOverride?: ReceiptTemplateId,
   fontSizeOverride?: ReceiptFontSize,
+  fontStyleOverride?: ReceiptFontStyle,
 ): Promise<Uint8Array> {
   const {buildWarehouseReceiptRasterEscPos: buildRaster} = await import('./receiptRaster');
-  return buildRaster(sale, settings, lang, isReprint, templateOverride, fontSizeOverride);
+  return buildRaster(
+    sale,
+    settings,
+    lang,
+    isReprint,
+    templateOverride,
+    fontSizeOverride,
+    fontStyleOverride,
+  );
 }
 
 export async function buildWarehouseTestPrintRasterEscPos(
@@ -308,6 +318,7 @@ export async function buildWarehouseTestPrintRasterEscPos(
   lang?: Language,
   templateOverride?: ReceiptTemplateId,
   fontSizeOverride?: ReceiptFontSize,
+  fontStyleOverride?: ReceiptFontStyle,
 ): Promise<Uint8Array> {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
   const {buildWarehouseReceiptRasterEscPos: buildRaster, createSampleReceiptSale} = await import(
@@ -320,6 +331,7 @@ export async function buildWarehouseTestPrintRasterEscPos(
     false,
     templateOverride,
     fontSizeOverride,
+    fontStyleOverride,
   );
 }
 

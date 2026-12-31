@@ -7,9 +7,13 @@
       "dependencies": {
         "@fontsource/barlow-condensed": "^6.0.1",
         "@fontsource/jetbrains-mono": "^6.0.1",
+        "@fontsource/lora": "^6.0.2",
         "@fontsource/manrope": "^5.3.2",
+        "@fontsource/merriweather": "^6.0.2",
         "@fontsource/montserrat": "^6.0.1",
+        "@fontsource/nunito": "^6.0.2",
         "@fontsource/pt-serif": "^6.0.0",
+        "@fontsource/roboto-mono": "^6.0.1",
         "@google/genai": "^2.4.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-legacy": "^8.2.7",
@@ -286,11 +290,19 @@
 
     "@fontsource/jetbrains-mono": ["@fontsource/jetbrains-mono@6.0.1", "", {}, "sha512-MDLianKJH5ftjBiobI6ZkzSiAbdjudgtSSw2EcNQcktx0mAYdhfcVa1fQIE91Fd0Ii9BU7kYCO1LlPbAZr6PKQ=="],
 
+    "@fontsource/lora": ["@fontsource/lora@6.0.2", "", {}, "sha512-PzW/Ukd0HOSHxC1FOCLXynEcoH8tVgdM5pQ+SMLRoje5N5WKk9fU5ZV1BR7OmikyqTJa0U+sgzuO2voR1gx6xw=="],
+
     "@fontsource/manrope": ["@fontsource/manrope@5.3.2", "", {}, "sha512-XoKwTV3pk08nYlKOwqAIbKeqVUvAy5pmnZU2QzV4L7Jg1V9oyhGeXK23/+OeW80BEdmssChwp+uw1Tl2FGtJDQ=="],
+
+    "@fontsource/merriweather": ["@fontsource/merriweather@6.0.2", "", {}, "sha512-wlQtsG37M+3tBxaYhkfHJdpKAVeArWGI/7nUrYCSNjaXoVjTQ+fOUjB1Plv2jlGMPngOQAOqiGI+UWw33c23dw=="],
 
     "@fontsource/montserrat": ["@fontsource/montserrat@6.0.1", "", {}, "sha512-CpTUINe2M5NeKirAbKJR4mhifERsJ9x4GEfiprjjDWmMPvL+P7og0c12e0qyhs4+7+Gl+XzXLq900/Pc1b+x5w=="],
 
+    "@fontsource/nunito": ["@fontsource/nunito@6.0.2", "", {}, "sha512-MFhvsl+AgWl63KousEHUOQ0Dz+r+5fioOsal3kXdsNEf6ojWCpH8fEKhgpbSUST9+tyZ/CBZbm+zLi23vht+RA=="],
+
     "@fontsource/pt-serif": ["@fontsource/pt-serif@6.0.0", "", {}, "sha512-aT3TWq8wh3BV7u1y+smzasF9slzqV4+bJVnHIzPjcWTb4WF+XGVJt4OiAtOoqCthdu0/SNql7uw9iXvCFdOyjA=="],
+
+    "@fontsource/roboto-mono": ["@fontsource/roboto-mono@6.0.1", "", {}, "sha512-l18dybjEyAeyqQWxbzVDiC6Don80ZxyZhTY3uS3bxXjuRKnMII9YLbyfRpkxMl5z+ErXh7l3seqCtZHn4It6cA=="],
 
     "@google/genai": ["@google/genai@2.32.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.5.4", "ws": "^8.18.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"], "hasInstallScript": true }, "sha512-60c79uXpR0a47bmGqDxbXEBuQUalNmwo5mx5kqb91jIW4FoqpsLSt86DeVhRhtH5+s/16Wqxt3sXzFQn2U1OHQ=="],
 

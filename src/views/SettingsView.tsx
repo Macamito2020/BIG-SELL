@@ -41,14 +41,21 @@ import {
   RECEIPT_FONT_SIZE_ORDER,
   RECEIPT_TEMPLATE_ORDER,
 } from '../services/receiptTemplates';
+import {
+  getReceiptFontConfig,
+  getReceiptFontLabel,
+  RECEIPT_FONT_ORDER,
+} from '../services/receiptFonts';
 import {createSampleReceiptSale} from '../services/receiptRaster';
 import {
+  normalizeReceiptFont,
   normalizeReceiptFontSize,
   normalizeReceiptTemplate,
   translations,
   type BackupPayload,
   type Language,
   type ReceiptFontSize,
+  type ReceiptFontStyle,
   type ReceiptTemplateId,
   type WarehouseSettings,
 } from '../types/warehouse';
@@ -86,8 +93,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingStore, setSavingStore] = useState(false);
 
   const savedTemplate = normalizeReceiptTemplate(settings.receiptTemplate);
+  const savedFont = normalizeReceiptFont(settings.receiptFont);
   const savedFontSize = normalizeReceiptFontSize(settings.receiptFontSize);
   const [draftTemplate, setDraftTemplate] = useState<ReceiptTemplateId>(savedTemplate);
+  const [draftFont, setDraftFont] = useState<ReceiptFontStyle>(savedFont);
   const [draftFontSize, setDraftFontSize] = useState<ReceiptFontSize>(savedFontSize);
   const [savingTemplate, setSavingTemplate] = useState(false);
 
@@ -114,6 +123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setReceiptOperator(settings.receiptOperator ?? '');
     setReceiptRegister(settings.receiptRegister ?? '');
     setDraftTemplate(normalizeReceiptTemplate(settings.receiptTemplate));
+    setDraftFont(normalizeReceiptFont(settings.receiptFont));
     setDraftFontSize(normalizeReceiptFontSize(settings.receiptFontSize));
   }, [settings]);
 
@@ -184,6 +194,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         lang,
         draftTemplate,
         draftFontSize,
+        draftFont,
       );
       await bluetoothPrinter.writeBytes(bytes, {chunkDelayMs: 8});
       onNotify(t.printTestSent, 'success');
@@ -202,6 +213,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await db.settings.put({
         ...settings,
         receiptTemplate: draftTemplate,
+        receiptFont: draftFont,
         receiptFontSize: draftFontSize,
       });
       onNotify(t.receiptTemplateSavedToast, 'success');
@@ -435,12 +447,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-xs text-slate-500">{t.receiptTemplateDesc}</p>
               </div>
             </div>
-            {draftTemplate === savedTemplate && draftFontSize === savedFontSize && (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {t.receiptTemplateSavedBadge}
-              </span>
-            )}
+            {draftTemplate === savedTemplate &&
+              draftFont === savedFont &&
+              draftFontSize === savedFontSize && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {t.receiptTemplateSavedBadge}
+                </span>
+              )}
           </div>
 
           {/* 4 Templates */}
@@ -476,6 +490,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             })}
           </div>
 
+          {/* Receipt Font Selector (9 offline fonts) */}
+          <div className="space-y-2">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                {t.receiptFontTitle}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">{t.receiptFontDesc}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {RECEIPT_FONT_ORDER.map((fontId) => {
+                const cfg = getReceiptFontConfig(fontId);
+                const selected = draftFont === fontId;
+                return (
+                  <button
+                    key={fontId}
+                    type="button"
+                    onClick={() => setDraftFont(fontId)}
+                    className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left transition-all ${
+                      selected
+                        ? 'border-brand bg-brand-50/70 text-brand shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className="min-w-0 text-sm leading-tight"
+                      style={{fontFamily: cfg.cssFamily, fontWeight: cfg.brandWeight}}
+                    >
+                      {getReceiptFontLabel(fontId, lang)}
+                    </span>
+                    {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Font Size selector (Normal by default) */}
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -506,9 +556,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="rounded-2xl border border-slate-200 bg-slate-100/80 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                {t.receiptTemplatePreviewLabel} · {getReceiptTemplateLabel(draftTemplate, lang)}
+                {t.receiptTemplatePreviewLabel} · {getReceiptTemplateLabel(draftTemplate, lang)} ·{' '}
+                {getReceiptFontLabel(draftFont, lang)}
               </span>
-              {(draftTemplate !== savedTemplate || draftFontSize !== savedFontSize) && (
+              {(draftTemplate !== savedTemplate ||
+                draftFont !== savedFont ||
+                draftFontSize !== savedFontSize) && (
                 <span className="text-xs font-semibold text-amber-800">
                   {t.receiptTemplatePendingSave}
                 </span>
@@ -521,6 +574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               isNewSale={true}
               templateId={draftTemplate}
               fontSize={draftFontSize}
+              fontStyle={draftFont}
             />
           </div>
 
@@ -530,7 +584,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => void handleSaveReceiptPreferences()}
               disabled={
                 savingTemplate ||
-                (draftTemplate === savedTemplate && draftFontSize === savedFontSize)
+                (draftTemplate === savedTemplate &&
+                  draftFont === savedFont &&
+                  draftFontSize === savedFontSize)
               }
               className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
             >

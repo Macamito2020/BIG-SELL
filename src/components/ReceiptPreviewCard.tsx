@@ -1,10 +1,12 @@
 import React from 'react';
 import {
+  normalizeReceiptFont,
   normalizeReceiptFontSize,
   normalizeReceiptTemplate,
   translations,
   type Language,
   type ReceiptFontSize,
+  type ReceiptFontStyle,
   type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
@@ -12,8 +14,8 @@ import {
 import {
   buildReceiptViewData,
   getReceiptFontSizeScale,
-  getReceiptTemplateMeta,
 } from '../services/receiptTemplates';
+import {getReceiptFontConfig} from '../services/receiptFonts';
 
 interface ReceiptPreviewCardProps {
   sale: WarehouseSale;
@@ -22,6 +24,7 @@ interface ReceiptPreviewCardProps {
   isNewSale?: boolean;
   templateId?: ReceiptTemplateId;
   fontSize?: ReceiptFontSize;
+  fontStyle?: ReceiptFontStyle;
   onProductClick?: (productId: number) => void;
 }
 
@@ -32,13 +35,21 @@ export const ReceiptPreviewCard: React.FC<ReceiptPreviewCardProps> = ({
   isNewSale = true,
   templateId,
   fontSize,
+  fontStyle,
   onProductClick,
 }) => {
   const t = translations[lang] || translations.pt;
   const activeTemplate = normalizeReceiptTemplate(templateId ?? settings.receiptTemplate);
   const activeSize = normalizeReceiptFontSize(fontSize ?? settings.receiptFontSize);
-  const meta = getReceiptTemplateMeta(activeTemplate);
-  const scale = getReceiptFontSizeScale(activeSize);
+  const activeFont = normalizeReceiptFont(fontStyle ?? settings.receiptFont);
+  const fontCfg = getReceiptFontConfig(activeFont);
+  const meta = {
+    cssFamily: fontCfg.cssFamily,
+    boldWeight: fontCfg.brandWeight,
+    mediumWeight: fontCfg.bodyWeight,
+    regularWeight: fontCfg.subWeight,
+  };
+  const scale = getReceiptFontSizeScale(activeSize) * fontCfg.baseScale;
   const data = buildReceiptViewData(sale, settings, lang, !isNewSale);
 
   const fz = (px: number) => `${(px * scale).toFixed(2)}px`;

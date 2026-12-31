@@ -83,9 +83,9 @@ export const RECEIPT_TEMPLATE_MAP: Record<ReceiptTemplateId, ReceiptTemplateMeta
 };
 
 export const FONT_SIZE_MULTIPLIER: Record<ReceiptFontSize, number> = {
-  small: 0.96,
-  normal: 1.14,
-  large: 1.28,
+  small: 1.06,
+  normal: 1.28,
+  large: 1.44,
 };
 
 export function getReceiptTemplateMeta(template?: string): ReceiptTemplateMeta {

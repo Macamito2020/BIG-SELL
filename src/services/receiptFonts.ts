@@ -85,6 +85,58 @@ export const RECEIPT_FONT_MAP: Record<ReceiptFontStyle, ReceiptFontConfig> = {
     pdfFont: 'helvetica',
     baseScale: 0.98,
   },
+  nunito: {
+    id: 'nunito',
+    cssFamily: '"Nunito", system-ui, -apple-system, sans-serif',
+    canvasFamily: '"Nunito", sans-serif',
+    brandWeight: 700,
+    subWeight: 400,
+    bannerWeight: 700,
+    numberWeight: 700,
+    bodyWeight: 600,
+    qtyWeight: 700,
+    pdfFont: 'helvetica',
+    baseScale: 1.03,
+  },
+  lora: {
+    id: 'lora',
+    cssFamily: '"Lora", Georgia, "Times New Roman", serif',
+    canvasFamily: '"Lora", Georgia, serif',
+    brandWeight: 700,
+    subWeight: 400,
+    bannerWeight: 700,
+    numberWeight: 700,
+    bodyWeight: 400,
+    qtyWeight: 700,
+    pdfFont: 'times',
+    baseScale: 1.0,
+  },
+  robotoMono: {
+    id: 'robotoMono',
+    cssFamily: '"Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    canvasFamily: '"Roboto Mono", monospace',
+    brandWeight: 700,
+    subWeight: 400,
+    bannerWeight: 700,
+    numberWeight: 700,
+    bodyWeight: 400,
+    qtyWeight: 700,
+    pdfFont: 'courier',
+    baseScale: 0.92,
+  },
+  merriweather: {
+    id: 'merriweather',
+    cssFamily: '"Merriweather", Georgia, "Times New Roman", serif',
+    canvasFamily: '"Merriweather", Georgia, serif',
+    brandWeight: 700,
+    subWeight: 400,
+    bannerWeight: 700,
+    numberWeight: 700,
+    bodyWeight: 400,
+    qtyWeight: 700,
+    pdfFont: 'times',
+    baseScale: 0.93,
+  },
 };
 
 export const RECEIPT_FONT_ORDER: ReceiptFontStyle[] = [
@@ -93,6 +145,10 @@ export const RECEIPT_FONT_ORDER: ReceiptFontStyle[] = [
   'serif',
   'condensed',
   'heavy',
+  'nunito',
+  'lora',
+  'robotoMono',
+  'merriweather',
 ];
 
 export function getReceiptFontLabel(style: ReceiptFontStyle, lang: Language): string {
@@ -106,6 +162,14 @@ export function getReceiptFontLabel(style: ReceiptFontStyle, lang: Language): st
       return t.receiptFontCondensedName;
     case 'heavy':
       return t.receiptFontHeavyName;
+    case 'nunito':
+      return t.receiptFontNunitoName;
+    case 'lora':
+      return t.receiptFontLoraName;
+    case 'robotoMono':
+      return t.receiptFontRobotoMonoName;
+    case 'merriweather':
+      return t.receiptFontMerriweatherName;
     case 'default':
     default:
       return t.receiptFontDefaultName;
@@ -127,7 +191,9 @@ export async function ensureReceiptFontLoaded(style?: ReceiptFontStyle): Promise
     await Promise.race([
       Promise.all([
         document.fonts.ready,
-        ...weights.map((w) => document.fonts.load(`${w} 24px ${cfg.canvasFamily}`, 'CAIXA VERDE 000128')),
+        ...weights.map((w) =>
+          document.fonts.load(`${w} 24px ${cfg.canvasFamily}`, 'Armazém Recibo Nº 000128 çãéõ'),
+        ),
       ]),
       new Promise((resolve) => setTimeout(resolve, 600)),
     ]);

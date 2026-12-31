@@ -25,7 +25,16 @@ export interface WarehouseProduct extends Product {
   initialStock?: number;
 }
 
-export type ReceiptFontStyle = 'default' | 'mono' | 'serif' | 'condensed' | 'heavy';
+export type ReceiptFontStyle =
+  | 'default'
+  | 'mono'
+  | 'serif'
+  | 'condensed'
+  | 'heavy'
+  | 'nunito'
+  | 'lora'
+  | 'robotoMono'
+  | 'merriweather';
 
 export type ReceiptTemplateId = 'cafe' | 'loja' | 'restaurante' | 'pagamento';
 
@@ -403,6 +412,10 @@ export interface TranslationStrings {
   receiptFontSerifName: string;
   receiptFontCondensedName: string;
   receiptFontHeavyName: string;
+  receiptFontNunitoName: string;
+  receiptFontLoraName: string;
+  receiptFontRobotoMonoName: string;
+  receiptFontMerriweatherName: string;
   receiptTemplateTitle: string;
   receiptTemplateDesc: string;
   receiptTemplateCafeName: string;
@@ -832,8 +845,8 @@ export const translations: Record<Language, TranslationStrings> = {
     printerAutoCutSaved: 'Definição de corte automático guardada.',
     receiptSectionTitle: 'Recibo',
     receiptFontTitle: 'Fonte do Recibo',
-    receiptFontDesc: 'Escolha entre 5 estilos guardados offline no aparelho. Na impressora térmica Bluetooth, o recibo sai igual em imagem (raster ESC/POS).',
-    receiptFontPreviewLabel: 'Pré-visualização do recibo (Modelo B)',
+    receiptFontDesc: 'Escolha entre 9 estilos guardados offline no aparelho. Vale para o ecrã, PDF e impressora térmica Bluetooth (raster ESC/POS).',
+    receiptFontPreviewLabel: 'Pré-visualização do recibo',
     receiptFontPendingSave: 'Pré-visualização activa — toque em Guardar para aplicar.',
     receiptFontSaveBtn: 'Guardar Preferência',
     receiptFontSavedBadge: 'Preferência guardada no aparelho',
@@ -843,6 +856,10 @@ export const translations: Record<Language, TranslationStrings> = {
     receiptFontSerifName: 'Serifada',
     receiptFontCondensedName: 'Condensada',
     receiptFontHeavyName: 'Negrito forte',
+    receiptFontNunitoName: 'Nunito',
+    receiptFontLoraName: 'Lora',
+    receiptFontRobotoMonoName: 'Roboto Mono',
+    receiptFontMerriweatherName: 'Serifada (Merriweather)',
     receiptTemplateTitle: 'Modelo do Recibo',
     receiptTemplateDesc: 'Escolha entre 4 modelos para 58 mm e PDF. Na impressora térmica Bluetooth, o recibo sai idêntico em imagem (raster ESC/POS).',
     receiptTemplateCafeName: 'Café',
@@ -1267,8 +1284,8 @@ export const translations: Record<Language, TranslationStrings> = {
     printerAutoCutSaved: 'Auto-cutter setting saved.',
     receiptSectionTitle: 'Receipt',
     receiptFontTitle: 'Receipt Font',
-    receiptFontDesc: 'Choose from 5 offline font styles saved on device. Bluetooth thermal printing renders this exact look as an ESC/POS raster image.',
-    receiptFontPreviewLabel: 'Receipt preview (Model B)',
+    receiptFontDesc: 'Choose from 9 offline font styles saved on device. Applies to screen, PDF, and Bluetooth thermal printing (ESC/POS raster).',
+    receiptFontPreviewLabel: 'Receipt preview',
     receiptFontPendingSave: 'Preview active — tap Save to apply.',
     receiptFontSaveBtn: 'Save Preference',
     receiptFontSavedBadge: 'Preference saved on device',
@@ -1278,6 +1295,10 @@ export const translations: Record<Language, TranslationStrings> = {
     receiptFontSerifName: 'Serif',
     receiptFontCondensedName: 'Condensed',
     receiptFontHeavyName: 'Heavy Bold',
+    receiptFontNunitoName: 'Nunito',
+    receiptFontLoraName: 'Lora',
+    receiptFontRobotoMonoName: 'Roboto Mono',
+    receiptFontMerriweatherName: 'Serif (Merriweather)',
     receiptTemplateTitle: 'Receipt Template',
     receiptTemplateDesc: 'Choose from 4 layouts for 58 mm and PDF. Bluetooth thermal printing renders this exact look as an ESC/POS raster image.',
     receiptTemplateCafeName: 'Cafe',
@@ -1451,7 +1472,11 @@ export function normalizeReceiptFont(value?: string): ReceiptFontStyle {
     value === 'mono' ||
     value === 'serif' ||
     value === 'condensed' ||
-    value === 'heavy'
+    value === 'heavy' ||
+    value === 'nunito' ||
+    value === 'lora' ||
+    value === 'robotoMono' ||
+    value === 'merriweather'
   ) {
     return value;
   }

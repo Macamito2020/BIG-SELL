@@ -1,19 +1,20 @@
 import {
+  normalizeReceiptFont,
   normalizeReceiptFontSize,
   normalizeReceiptTemplate,
   translations,
   type Language,
   type ReceiptFontSize,
+  type ReceiptFontStyle,
   type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
 } from '../types/warehouse';
 import {
   buildReceiptViewData,
-  ensureTemplateFontsLoaded,
   getReceiptFontSizeScale,
-  getReceiptTemplateMeta,
 } from './receiptTemplates';
+import {ensureReceiptFontLoaded, getReceiptFontConfig} from './receiptFonts';
 
 // Standard 58mm thermal printable width at 203 DPI (48mm = 384 dots = 48 bytes/row)
 const PRINT_WIDTH_PX = 384;
@@ -95,10 +96,17 @@ function buildReceiptOps(
   isReprint: boolean,
   templateId: ReceiptTemplateId,
   fontSize: ReceiptFontSize,
+  fontStyle: ReceiptFontStyle,
 ): DrawOp[] {
   const t = translations[lang] || translations.pt;
-  const meta = getReceiptTemplateMeta(templateId);
-  const scale = getReceiptFontSizeScale(fontSize) * meta.baseScale;
+  const fontCfg = getReceiptFontConfig(fontStyle);
+  const meta = {
+    canvasFamily: fontCfg.canvasFamily,
+    boldWeight: fontCfg.brandWeight,
+    mediumWeight: fontCfg.bodyWeight,
+    regularWeight: fontCfg.subWeight,
+  };
+  const scale = getReceiptFontSizeScale(fontSize) * fontCfg.baseScale;
   const data = buildReceiptViewData(sale, settings, lang, isReprint);
 
   const fontStr = (weight: number, px: number) =>
@@ -537,6 +545,52 @@ function buildReceiptOps(
   return ops;
 }
 
+export interface RenderReceiptCanvasOptions {
+  scale?: number;
+  trimBottom?: boolean;
+  bottomPadPx?: number;
+}
+
+export function trimCanvasBottom(
+  canvas: HTMLCanvasElement,
+  bottomPadPx = 4,
+): HTMLCanvasElement {
+  const width = canvas.width;
+  const height = canvas.height;
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  if (!ctx) return canvas;
+
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const pixels = imageData.data;
+
+  let lastInkRow = -1;
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const lum = pixels[idx] * 0.299 + pixels[idx + 1] * 0.587 + pixels[idx + 2] * 0.114;
+      if (lum < 245) {
+        lastInkRow = y;
+        break;
+      }
+    }
+    if (lastInkRow >= 0) break;
+  }
+
+  if (lastInkRow < 0) return canvas;
+  const targetHeight = Math.min(height, Math.max(1, lastInkRow + 1 + Math.max(0, Math.round(bottomPadPx))));
+  if (targetHeight >= height) return canvas;
+
+  const trimmed = document.createElement('canvas');
+  trimmed.width = width;
+  trimmed.height = targetHeight;
+  const tCtx = trimmed.getContext('2d');
+  if (!tCtx) return canvas;
+  tCtx.fillStyle = '#ffffff';
+  tCtx.fillRect(0, 0, width, targetHeight);
+  tCtx.drawImage(canvas, 0, 0, width, targetHeight, 0, 0, width, targetHeight);
+  return trimmed;
+}
+
 export async function renderReceiptToCanvas(
   sale: WarehouseSale,
   settings: WarehouseSettings,
@@ -544,6 +598,8 @@ export async function renderReceiptToCanvas(
   isReprint = false,
   templateOverride?: ReceiptTemplateId,
   fontSizeOverride?: ReceiptFontSize,
+  fontStyleOverride?: ReceiptFontStyle,
+  options?: RenderReceiptCanvasOptions,
 ): Promise<HTMLCanvasElement> {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
   const activeTemplate = normalizeReceiptTemplate(
@@ -552,10 +608,15 @@ export async function renderReceiptToCanvas(
   const activeFontSize = normalizeReceiptFontSize(
     fontSizeOverride ?? settings.receiptFontSize,
   );
-  await ensureTemplateFontsLoaded(activeTemplate);
+  const activeFont = normalizeReceiptFont(
+    fontStyleOverride ?? settings.receiptFont,
+  );
+  const renderScale = Math.max(1, options?.scale ?? 1);
+
+  await ensureReceiptFontLoaded(activeFont);
 
   const canvas = document.createElement('canvas');
-  canvas.width = PRINT_WIDTH_PX;
+  canvas.width = Math.round(PRINT_WIDTH_PX * renderScale);
   canvas.height = 100;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
@@ -570,22 +631,30 @@ export async function renderReceiptToCanvas(
     isReprint,
     activeTemplate,
     activeFontSize,
+    activeFont,
   );
   const totalHeight = Math.max(24, ops.reduce((sum, op) => sum + op.height, 0));
 
-  canvas.height = totalHeight;
+  canvas.height = Math.round(totalHeight * renderScale);
   const drawCtx = canvas.getContext('2d');
   if (!drawCtx) {
     throw new Error('Canvas 2D indisponível para renderizar o recibo.');
   }
 
   drawCtx.fillStyle = '#ffffff';
-  drawCtx.fillRect(0, 0, PRINT_WIDTH_PX, totalHeight);
+  drawCtx.fillRect(0, 0, canvas.width, canvas.height);
 
+  drawCtx.save();
+  drawCtx.scale(renderScale, renderScale);
   let y = 0;
   for (const op of ops) {
     op.draw(drawCtx, y);
     y += op.height;
+  }
+  drawCtx.restore();
+
+  if (options?.trimBottom) {
+    return trimCanvasBottom(canvas, options.bottomPadPx ?? Math.round(8 * renderScale));
   }
 
   return canvas;
@@ -677,6 +746,7 @@ export async function buildWarehouseReceiptRasterEscPos(
   isReprint = false,
   templateOverride?: ReceiptTemplateId,
   fontSizeOverride?: ReceiptFontSize,
+  fontStyleOverride?: ReceiptFontStyle,
 ): Promise<Uint8Array> {
   const canvas = await renderReceiptToCanvas(
     sale,
@@ -685,6 +755,7 @@ export async function buildWarehouseReceiptRasterEscPos(
     isReprint,
     templateOverride,
     fontSizeOverride,
+    fontStyleOverride,
   );
   return canvasToEscPosRasterBytes(canvas, Boolean(settings.printerHasAutoCut));
 }
