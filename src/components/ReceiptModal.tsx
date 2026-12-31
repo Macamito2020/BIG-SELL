@@ -2,19 +2,21 @@ import React, {useState} from 'react';
 import {AlertCircle, CheckCircle2, Download, Printer, Share2, X} from 'lucide-react';
 import {jsPDF} from 'jspdf';
 import {
-  formatReceiptNumberPadded,
-  resolveReceiptFooterText,
-  resolveWarehouseDisplayName,
+  normalizeReceiptFontSize,
+  normalizeReceiptTemplate,
   translations,
   type Language,
   type WarehouseSale,
   type WarehouseSettings,
 } from '../types/warehouse';
 import {detectCapabilities} from '../utils/capabilities';
-import {formatDateShort, formatTimeShort} from '../utils/format';
 import {bluetoothPrinter} from '../services/bluetoothPrinter';
 import {buildWarehouseReceiptRasterEscPos} from '../services/warehouseEscpos';
-import {getReceiptFontConfig} from '../services/receiptFonts';
+import {
+  buildReceiptViewData,
+  getReceiptFontSizeScale,
+  getReceiptTemplateMeta,
+} from '../services/receiptTemplates';
 import {shareOrDownloadPdf} from '../services/pdfService';
 import {ReceiptPreviewCard} from './ReceiptPreviewCard';
 
@@ -46,11 +48,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   if (!sale) return null;
 
-  const receiptNum = formatReceiptNumberPadded(sale.receiptNumber, sale.sequenceNumber);
-  const warehouseName = resolveWarehouseDisplayName(settings, lang);
-  const footerText = resolveReceiptFooterText(settings, lang);
-  const formattedDateTime = `${formatDateShort(sale.createdAt)} · ${formatTimeShort(sale.createdAt)}`;
-  const fontCfg = getReceiptFontConfig(settings.receiptFont);
+  const activeTemplate = normalizeReceiptTemplate(settings.receiptTemplate);
+  const activeFontSize = normalizeReceiptFontSize(settings.receiptFontSize);
+  const meta = getReceiptTemplateMeta(activeTemplate);
+  const sizeScale = getReceiptFontSizeScale(activeFontSize);
+  const data = buildReceiptViewData(sale, settings, lang, !isNewSale);
 
   const handleBluetoothPrint = async () => {
     setPrinterError(null);
@@ -61,9 +63,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         settings,
         lang,
         !isNewSale,
+        activeTemplate,
+        activeFontSize,
       );
       await bluetoothPrinter.writeBytes(payload, {chunkDelayMs: 8});
-      onNotify(`${receiptNum} ${t.receiptSentToPrinter}`, 'success');
+      onNotify(`${data.receiptNum} ${t.receiptSentToPrinter}`, 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : t.receiptPdfError;
       setPrinterError(msg);
@@ -73,183 +77,371 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
   };
 
-  const renderModelBPdf = (doc: jsPDF, draw: boolean): number => {
+  const renderTemplatePdf = (doc: jsPDF, draw: boolean): number => {
     const pageWidth = 58;
     const marginX = 3;
     const left = marginX;
     const right = pageWidth - marginX;
     const contentWidth = right - left;
     const center = pageWidth / 2;
-    const pdfFont = fontCfg.pdfFont;
+    const pdfFont = meta.pdfFont;
+
+    const pt = (base: number) => base * sizeScale;
+    const lh = (fontPt: number, mult = 1.24) => fontPt * 0.3528 * mult;
 
     let y = 3.2;
 
-    // 1. Warehouse name
-    doc.setFont(pdfFont, 'bold');
-    doc.setFontSize(9.5);
-    const storeLines = doc.splitTextToSize(warehouseName, contentWidth) as string[];
-    y += 3.2;
-    if (draw) {
-      doc.setTextColor(0, 0, 0);
-      doc.text(storeLines, center, y, {align: 'center'});
-    }
-    y += (storeLines.length - 1) * 3.3;
-
-    // Optional voided notice / reprint tag (compact)
-    if (sale.status === 'voided') {
-      y += 3.6;
-      doc.setFont(pdfFont, 'bold');
-      doc.setFontSize(8);
+    const drawTextLines = (
+      text: string,
+      opts: {
+        size: number;
+        style?: 'normal' | 'bold';
+        align?: 'left' | 'center' | 'right';
+        x?: number;
+        maxWidth?: number;
+        color?: [number, number, number];
+        gapAfter?: number;
+      },
+    ) => {
+      const sizePt = pt(opts.size);
+      const style = opts.style ?? 'normal';
+      const align = opts.align ?? 'left';
+      const x = opts.x ?? (align === 'center' ? center : align === 'right' ? right : left);
+      doc.setFont(pdfFont, style);
+      doc.setFontSize(sizePt);
+      const lines = doc.splitTextToSize(text, opts.maxWidth ?? contentWidth) as string[];
+      const lineStep = lh(sizePt);
       if (draw) {
-        doc.setTextColor(185, 28, 28);
-        doc.text(`*** ${t.voidedReceiptBanner} ***`, center, y, {align: 'center'});
-      }
-      if (sale.voidReason) {
-        doc.setFont(pdfFont, 'normal');
-        doc.setFontSize(7);
-        const reasonLines = doc.splitTextToSize(
-          `${t.reasonLabel}: ${sale.voidReason}`,
-          contentWidth,
-        ) as string[];
-        y += 3;
-        if (draw) doc.text(reasonLines, center, y, {align: 'center'});
-        y += (reasonLines.length - 1) * 2.8;
-      }
-      if (draw) doc.setTextColor(0, 0, 0);
-    } else if (!isNewSale) {
-      y += 3.2;
-      doc.setFont(pdfFont, 'bold');
-      doc.setFontSize(6.8);
-      if (draw) {
-        doc.setTextColor(70, 70, 70);
-        doc.text(t.reprintNotice, center, y, {align: 'center'});
+        if (opts.color) {
+          doc.setTextColor(opts.color[0], opts.color[1], opts.color[2]);
+        } else {
+          doc.setTextColor(0, 0, 0);
+        }
+        lines.forEach((ln, idx) => {
+          doc.text(ln, x, y + lineStep * 0.78 + idx * lineStep, {align});
+        });
         doc.setTextColor(0, 0, 0);
       }
-    }
+      y += lines.length * lineStep + (opts.gapAfter ?? 0);
+    };
 
-    // 3. Solid black banner: RECIBO Nº / RECEIPT NO.
-    const bannerTop = y + 2.2;
-    const bannerHeight = 6.2;
-    if (draw) {
-      doc.setFillColor(0, 0, 0);
-      doc.rect(left, bannerTop, contentWidth, bannerHeight, 'F');
-      doc.setFont(pdfFont, 'bold');
-      doc.setFontSize(8);
-      doc.setTextColor(255, 255, 255);
-      doc.text(t.receiptBannerText, center, bannerTop + bannerHeight / 2 + 1.1, {
-        align: 'center',
-      });
-      doc.setTextColor(0, 0, 0);
-    }
-    y = bannerTop + bannerHeight;
+    const drawPairRow = (
+      leftText: string,
+      rightText: string,
+      opts: {
+        size: number;
+        leftStyle?: 'normal' | 'bold';
+        rightStyle?: 'normal' | 'bold';
+        gapAfter?: number;
+      },
+    ) => {
+      const sizePt = pt(opts.size);
+      const lStyle = opts.leftStyle ?? 'normal';
+      const rStyle = opts.rightStyle ?? lStyle;
+      doc.setFont(pdfFont, rStyle);
+      doc.setFontSize(sizePt);
+      const rw = doc.getTextWidth(rightText);
+      const leftMaxW = Math.max(18, contentWidth - rw - 2.2);
+      doc.setFont(pdfFont, lStyle);
+      const leftLines = doc.splitTextToSize(leftText, leftMaxW) as string[];
+      const lineStep = lh(sizePt);
+      if (draw) {
+        doc.setTextColor(0, 0, 0);
+        leftLines.forEach((ln, idx) => {
+          doc.text(ln, left, y + lineStep * 0.78 + idx * lineStep, {align: 'left'});
+        });
+        doc.setFont(pdfFont, rStyle);
+        doc.text(rightText, right, y + lineStep * 0.78, {align: 'right'});
+      }
+      y += leftLines.length * lineStep + (opts.gapAfter ?? 0);
+    };
 
-    // 4. Very large receipt number (scaled to fit cleanly)
-    const numFontSize =
-      receiptNum.length <= 6 ? 27 : receiptNum.length <= 8 ? 22 : receiptNum.length <= 10 ? 18 : 13;
-    const numBaselineOffset = numFontSize * 0.25;
-    y += numBaselineOffset + 2.0;
-    if (draw) {
-      doc.setFont(pdfFont, 'bold');
-      doc.setFontSize(numFontSize);
-      doc.setTextColor(0, 0, 0);
-      doc.text(receiptNum, center, y, {align: 'center'});
-    }
+    const drawColumnRow = (
+      col1: string,
+      col1W: number,
+      col2: string,
+      col3: string,
+      col3W: number,
+      opts: {
+        size: number;
+        s1?: 'normal' | 'bold';
+        s2?: 'normal' | 'bold';
+        s3?: 'normal' | 'bold';
+        gapAfter?: number;
+      },
+    ) => {
+      const sizePt = pt(opts.size);
+      const lineStep = lh(sizePt);
+      const col2X = left + col1W + 1.2;
+      const col2MaxW = Math.max(16, contentWidth - col1W - col3W - 2.4);
+      doc.setFont(pdfFont, opts.s2 ?? 'normal');
+      doc.setFontSize(sizePt);
+      const nameLines = doc.splitTextToSize(col2, col2MaxW) as string[];
+      if (draw) {
+        doc.setTextColor(0, 0, 0);
+        doc.setFont(pdfFont, opts.s1 ?? 'normal');
+        doc.text(col1, left, y + lineStep * 0.78, {align: 'left'});
+        doc.setFont(pdfFont, opts.s2 ?? 'normal');
+        nameLines.forEach((ln, idx) => {
+          doc.text(ln, col2X, y + lineStep * 0.78 + idx * lineStep, {align: 'left'});
+        });
+        if (col3) {
+          doc.setFont(pdfFont, opts.s3 ?? 'normal');
+          doc.text(col3, right, y + lineStep * 0.78, {align: 'right'});
+        }
+      }
+      y += nameLines.length * lineStep + (opts.gapAfter ?? 0);
+    };
 
-    // 5. Date & time centered
-    y += 3.8;
-    doc.setFont(pdfFont, 'normal');
-    doc.setFontSize(7.2);
-    if (draw) {
-      doc.setTextColor(55, 55, 55);
-      doc.text(formattedDateTime, center, y, {align: 'center'});
-      doc.setTextColor(0, 0, 0);
-    }
+    const drawDivider = (kind: 'dashed' | 'solid' | 'double' | 'dotted', pad = 1.6) => {
+      y += pad;
+      if (draw) {
+        doc.setDrawColor(0, 0, 0);
+        if (kind === 'dashed') {
+          doc.setLineWidth(0.3);
+          doc.setLineDashPattern([1, 0.7], 0);
+          doc.line(left, y, right, y);
+          doc.setLineDashPattern([], 0);
+        } else if (kind === 'dotted') {
+          doc.setLineWidth(0.28);
+          doc.setLineDashPattern([0.45, 0.65], 0);
+          doc.line(left, y, right, y);
+          doc.setLineDashPattern([], 0);
+        } else if (kind === 'double') {
+          doc.setLineWidth(0.28);
+          doc.line(left, y, right, y);
+          doc.line(left, y + 0.9, right, y + 0.9);
+        } else {
+          doc.setLineWidth(0.32);
+          doc.line(left, y, right, y);
+        }
+      }
+      y += (kind === 'double' ? 0.9 : 0) + pad;
+    };
 
-    // 6. Dashed line
-    y += 2.2;
-    if (draw) {
-      doc.setDrawColor(0, 0, 0);
-      doc.setLineWidth(0.35);
-      doc.setLineDashPattern([1, 0.7], 0);
-      doc.line(left, y, right, y);
-      doc.setLineDashPattern([], 0);
-    }
-
-    // 7. Items: quantity first + wrapped name aligned in one column
-    doc.setFontSize(7.8);
-    let maxQtyWidth = 0;
-    for (const item of sale.items) {
-      doc.setFont(pdfFont, 'bold');
-      const w = doc.getTextWidth(`${item.quantity}×`);
-      if (w > maxQtyWidth) maxQtyWidth = w;
-    }
-    const qtyColWidth = maxQtyWidth + 1.8;
-    const nameX = left + qtyColWidth;
-    const nameMaxWidth = Math.max(20, right - nameX);
-    const lineHeight = 3.2;
-
-    y += 3.6;
-    for (let i = 0; i < sale.items.length; i++) {
-      const item = sale.items[i];
-      const qtyStr = `${item.quantity}×`;
+    const drawLabeledDash = (label: string, size: number) => {
+      const sizePt = pt(size);
       doc.setFont(pdfFont, 'normal');
-      const nameLines = doc.splitTextToSize(item.name, nameMaxWidth) as string[];
-
+      doc.setFontSize(sizePt);
+      const tw = doc.getTextWidth(label);
+      const midY = y + 1.8;
       if (draw) {
-        doc.setFont(pdfFont, 'bold');
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.28);
+        doc.setLineDashPattern([1, 0.7], 0);
+        const gapHalf = tw / 2 + 1.5;
+        if (center - gapHalf > left) {
+          doc.line(left, midY, center - gapHalf, midY);
+        }
+        if (center + gapHalf < right) {
+          doc.line(center + gapHalf, midY, right, midY);
+        }
+        doc.setLineDashPattern([], 0);
+        doc.setTextColor(40, 40, 40);
+        doc.text(label, center, midY + 0.9, {align: 'center'});
         doc.setTextColor(0, 0, 0);
-        doc.text(qtyStr, left, y);
-        doc.setFont(pdfFont, settings.receiptFont === 'heavy' ? 'bold' : 'normal');
-        doc.setTextColor(25, 25, 25);
-        doc.text(nameLines, nameX, y);
       }
+      y += 4.0;
+    };
 
-      y += (nameLines.length - 1) * lineHeight;
-      if (i < sale.items.length - 1) {
-        y += lineHeight + 0.8;
-      } else {
-        y += 2.2;
+    const drawStatusIfNeeded = (size: number) => {
+      if (data.isVoided) {
+        y += 0.8;
+        drawTextLines(`*** ${t.voidedReceiptBanner} ***`, {
+          size,
+          style: 'bold',
+          align: 'center',
+          color: [185, 28, 28],
+        });
+        if (data.voidReason) {
+          drawTextLines(`${t.reasonLabel}: ${data.voidReason}`, {
+            size: Math.max(6.2, size - 0.8),
+            align: 'center',
+            color: [185, 28, 28],
+          });
+        }
+        y += 0.8;
+      } else if (data.isReprint) {
+        y += 0.6;
+        drawTextLines(t.reprintNotice, {
+          size: Math.max(6.2, size - 0.5),
+          style: 'bold',
+          align: 'center',
+          color: [65, 65, 65],
+        });
+        y += 0.6;
       }
+    };
+
+    // =========================================================================
+    // 1. CAFÉ
+    // =========================================================================
+    if (activeTemplate === 'cafe') {
+      drawTextLines(data.warehouseName, {size: 10.6, style: 'bold', align: 'center'});
+      if (data.address) drawTextLines(data.address, {size: 7.6, align: 'center', color: [40, 40, 40]});
+      if (data.phone) drawTextLines(`${t.phoneLabel}: ${data.phone}`, {size: 7.6, align: 'center', color: [40, 40, 40]});
+      y += 1.2;
+      drawPairRow(data.operator, data.register, {size: 7.5});
+      drawDivider('dashed', 1.4);
+      drawTextLines(`${t.receiptNoShort} ${data.receiptNum}`, {size: 8.8, style: 'bold', align: 'center'});
+      drawTextLines(data.dateTimeStr, {size: 7.6, align: 'center', color: [45, 45, 45]});
+      drawStatusIfNeeded(7.6);
+      drawDivider('dashed', 1.4);
+      for (const item of sale.items) {
+        drawColumnRow(String(item.quantity), 7.2, item.name, '', 0, {
+          size: 8.4,
+          s1: 'bold',
+          s2: 'normal',
+          gapAfter: 0.7,
+        });
+      }
+      drawDivider('dotted', 1.1);
+      drawPairRow(t.totalUnitsLabel, String(data.totalUnits), {
+        size: 8.8,
+        leftStyle: 'bold',
+        rightStyle: 'bold',
+      });
+      drawLabeledDash(t.cafeClosedDivider, 7.2);
+      drawTextLines(data.footerText, {size: 7.4, align: 'center', color: [45, 45, 45]});
+      return y + 2.5;
     }
 
-    // 8. Dashed line
-    if (draw) {
-      doc.setDrawColor(0, 0, 0);
-      doc.setLineWidth(0.35);
-      doc.setLineDashPattern([1, 0.7], 0);
-      doc.line(left, y, right, y);
-      doc.setLineDashPattern([], 0);
+    // =========================================================================
+    // 2. LOJA
+    // =========================================================================
+    if (activeTemplate === 'loja') {
+      drawTextLines(data.warehouseName, {size: 10.8, style: 'bold', align: 'center'});
+      if (data.address) drawTextLines(data.address, {size: 7.4, align: 'center', color: [50, 50, 50]});
+      if (data.phone) drawTextLines(data.phone, {size: 7.4, align: 'center', color: [50, 50, 50]});
+      y += 1.2;
+      drawTextLines(t.lojaReceiptTitle, {size: 9.8, style: 'bold', align: 'center'});
+      drawTextLines(data.dateTimeStr, {size: 7.4, align: 'center', color: [55, 55, 55]});
+      drawStatusIfNeeded(7.6);
+      y += 1.5;
+      drawTextLines(`${t.receiptNoShort}: ${data.receiptNum}`, {size: 7.9});
+      drawTextLines(`${t.registerLabel}: ${data.register}`, {size: 7.9});
+      drawTextLines(`${t.operatorLabel}: ${data.operator}`, {size: 7.9});
+      y += 1.4;
+      drawPairRow(t.lojaItemsCol, t.lojaQtyCol, {
+        size: 8.0,
+        leftStyle: 'bold',
+        rightStyle: 'bold',
+      });
+      drawDivider('solid', 1.0);
+      for (const item of sale.items) {
+        drawPairRow(item.name, String(item.quantity), {
+          size: 8.0,
+          leftStyle: 'normal',
+          rightStyle: 'bold',
+          gapAfter: 0.8,
+        });
+      }
+      drawDivider('solid', 1.0);
+      drawPairRow(t.totalUnitsLabel, String(data.totalUnits), {
+        size: 8.4,
+        leftStyle: 'bold',
+        rightStyle: 'bold',
+      });
+      drawDivider('solid', 1.4);
+      drawTextLines(data.footerText, {size: 7.4, align: 'center', color: [45, 45, 45]});
+      return y + 2.5;
     }
 
-    // 9. Footer (no trailing blank lines)
-    doc.setFont(pdfFont, 'normal');
-    doc.setFontSize(6.9);
-    const footerLines = doc.splitTextToSize(footerText, contentWidth) as string[];
-    y += 3.5;
-    if (draw) {
-      doc.setTextColor(55, 55, 55);
-      doc.text(footerLines, center, y, {align: 'center'});
+    // =========================================================================
+    // 3. RESTAURANTE
+    // =========================================================================
+    if (activeTemplate === 'restaurante') {
+      drawTextLines(data.warehouseName, {size: 8.9, style: 'bold', align: 'center'});
+      if (data.address) drawTextLines(data.address, {size: 6.9, align: 'center', color: [40, 40, 40]});
+      if (data.phone) drawTextLines(`${t.phoneLabel}: ${data.phone}`, {size: 6.9, align: 'center', color: [40, 40, 40]});
+      y += 1.0;
+      drawTextLines(`${t.orderLabel} ${data.receiptNum}`, {size: 9.2, style: 'bold', align: 'center'});
+      drawStatusIfNeeded(7.0);
+      y += 1.0;
+      drawTextLines(`${t.dateAndTime}: ${data.dateStr} ${data.timeStr}`, {size: 6.8});
+      drawPairRow(`${t.operatorLabel}: ${data.operator}`, data.register, {size: 6.8});
+      drawDivider('double', 1.3);
+      for (const item of sale.items) {
+        drawPairRow(item.name, `${item.quantity}x`, {
+          size: 7.6,
+          leftStyle: 'normal',
+          rightStyle: 'bold',
+          gapAfter: 0.6,
+        });
+      }
+      drawDivider('dashed', 1.2);
+      drawTextLines(t.totalItemsLabel(data.itemCount), {size: 7.1});
+      drawDivider('double', 1.3);
+      drawPairRow(t.totalUnitsLabel, String(data.totalUnits), {
+        size: 8.8,
+        leftStyle: 'bold',
+        rightStyle: 'bold',
+      });
+      y += 1.2;
+      drawTextLines(data.footerText, {size: 6.9, align: 'center', color: [40, 40, 40]});
+      return y + 2.5;
     }
-    y += (footerLines.length - 1) * 2.8;
 
-    // Minimal bottom margin for 58mm roll paper saving
-    return y + 2.8;
+    // =========================================================================
+    // 4. PAGAMENTO
+    // =========================================================================
+    const statusText = data.isVoided ? t.statusVoidedText : t.statusValidText;
+    drawTextLines(data.warehouseName.toUpperCase(), {size: 8.1, style: 'bold', align: 'center'});
+    drawTextLines(`*** ${t.pagamentoTitle} ***`, {size: 6.0, style: 'bold', align: 'center'});
+    drawStatusIfNeeded(6.8);
+    y += 1.0;
+    drawPairRow(`${t.operShortLabel}: ${data.operator}`, data.register, {size: 6.7});
+    drawPairRow(`${t.dateLabel}: ${data.dateStr}`, `Nº: ${data.receiptNum}`, {
+      size: 6.7,
+      rightStyle: 'bold',
+    });
+    y += 1.2;
+    drawColumnRow('#', 6.2, t.productCol, t.lojaQtyCol, 8.6, {
+      size: 7.0,
+      s1: 'bold',
+      s2: 'bold',
+      s3: 'bold',
+    });
+    drawDivider('dotted', 0.9);
+    sale.items.forEach((item, idx) => {
+      drawColumnRow(String(idx + 1).padStart(2, '0'), 6.2, item.name, String(item.quantity), 8.6, {
+        size: 7.0,
+        s1: 'normal',
+        s2: 'normal',
+        s3: 'bold',
+        gapAfter: 0.6,
+      });
+    });
+    drawDivider('dotted', 1.1);
+    drawTextLines(t.pagamentoSummaryTitle, {size: 7.0, style: 'bold'});
+    drawPairRow(t.distinctItemsLabel, String(data.itemCount), {size: 6.7});
+    drawPairRow(t.totalUnitsLabel, String(data.totalUnits), {
+      size: 7.2,
+      leftStyle: 'bold',
+      rightStyle: 'bold',
+    });
+    drawPairRow(t.statusLabel, statusText, {size: 6.7});
+    y += 1.1;
+    drawPairRow(`${t.dateLabel}: ${data.dateStr}`, `${t.timeLabel}: ${data.timeStr}`, {size: 6.7});
+    y += 1.1;
+    drawTextLines(data.footerText, {size: 6.7, align: 'center', color: [40, 40, 40]});
+    return y + 2.5;
   };
 
   const createPdfDoc = (): jsPDF => {
     const measureDoc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
-      format: [58, 120],
+      format: [58, 160],
     });
-    const exactHeight = Math.ceil(renderModelBPdf(measureDoc, false) * 10) / 10;
+    const exactHeight = Math.ceil(renderTemplatePdf(measureDoc, false) * 10) / 10;
 
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
-      format: [58, exactHeight],
+      format: [58, Math.max(30, exactHeight)],
     });
-    renderModelBPdf(doc, true);
+    renderTemplatePdf(doc, true);
     return doc;
   };
 
@@ -259,8 +451,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       const doc = createPdfDoc();
       await shareOrDownloadPdf(
         doc,
-        `recibo-${receiptNum}.pdf`,
-        `${t.receiptTitle} ${receiptNum} — ${warehouseName}`,
+        `recibo-${data.receiptNum}.pdf`,
+        `${t.receiptTitle} ${data.receiptNum} — ${data.warehouseName}`,
         preferShare,
       );
       onNotify(t.receiptPdfGenerated, 'success');
@@ -276,7 +468,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-900/60 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`${t.receiptTitle} ${receiptNum}`}
+      aria-label={`${t.receiptTitle} ${data.receiptNum}`}
     >
       <div className="flex max-h-[92vh] w-full max-w-lg flex-col rounded-t-3xl bg-white shadow-xl sm:rounded-2xl animate-modal-zoom">
         {/* Header */}
@@ -289,7 +481,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
             <div>
               <h2 className="text-lg font-bold text-slate-900">
-                {isNewSale ? t.saleSavedReadyPrint : `${t.receiptTitle} ${receiptNum}`}
+                {isNewSale ? t.saleSavedReadyPrint : `${t.receiptTitle} ${data.receiptNum}`}
               </h2>
               {isNewSale && (
                 <p className="text-xs text-slate-500">{t.stockUpdatedBeforePrint}</p>
@@ -306,14 +498,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           </button>
         </div>
 
-        {/* 58mm Model B Receipt Visual Preview */}
+        {/* 58mm Receipt Visual Preview */}
         <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
           <ReceiptPreviewCard
             sale={sale}
             settings={settings}
             lang={lang}
             isNewSale={isNewSale}
-            fontStyle={settings.receiptFont}
+            templateId={activeTemplate}
+            fontSize={activeFontSize}
             onProductClick={onProductClick}
           />
 
@@ -373,7 +566,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
               >
                 <Download className="h-4 w-4" />
-                {t.downloadPdf}
+                {t.savePdf}
               </button>
             </div>
           )}

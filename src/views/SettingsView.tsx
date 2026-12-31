@@ -34,17 +34,22 @@ import {
   shareOrDownloadPdf,
 } from '../services/pdfService';
 import {
-  getReceiptFontConfig,
-  getReceiptFontLabel,
-  RECEIPT_FONT_ORDER,
-} from '../services/receiptFonts';
+  getReceiptFontSizeLabel,
+  getReceiptTemplateDescription,
+  getReceiptTemplateLabel,
+  getReceiptTemplateMeta,
+  RECEIPT_FONT_SIZE_ORDER,
+  RECEIPT_TEMPLATE_ORDER,
+} from '../services/receiptTemplates';
 import {createSampleReceiptSale} from '../services/receiptRaster';
 import {
-  normalizeReceiptFont,
+  normalizeReceiptFontSize,
+  normalizeReceiptTemplate,
   translations,
   type BackupPayload,
   type Language,
-  type ReceiptFontStyle,
+  type ReceiptFontSize,
+  type ReceiptTemplateId,
   type WarehouseSettings,
 } from '../types/warehouse';
 import {detectCapabilities} from '../utils/capabilities';
@@ -76,11 +81,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [address, setAddress] = useState(settings.address);
   const [phone, setPhone] = useState(settings.phone);
   const [receiptFooter, setReceiptFooter] = useState(settings.receiptFooter);
+  const [receiptOperator, setReceiptOperator] = useState(settings.receiptOperator ?? '');
+  const [receiptRegister, setReceiptRegister] = useState(settings.receiptRegister ?? '');
   const [savingStore, setSavingStore] = useState(false);
 
-  const savedReceiptFont = normalizeReceiptFont(settings.receiptFont);
-  const [draftReceiptFont, setDraftReceiptFont] = useState<ReceiptFontStyle>(savedReceiptFont);
-  const [savingFont, setSavingFont] = useState(false);
+  const savedTemplate = normalizeReceiptTemplate(settings.receiptTemplate);
+  const savedFontSize = normalizeReceiptFontSize(settings.receiptFontSize);
+  const [draftTemplate, setDraftTemplate] = useState<ReceiptTemplateId>(savedTemplate);
+  const [draftFontSize, setDraftFontSize] = useState<ReceiptFontSize>(savedFontSize);
+  const [savingTemplate, setSavingTemplate] = useState(false);
 
   const [printerState, setPrinterState] = useState<PrinterConnectionState>(
     bluetoothPrinter.getState(),
@@ -102,7 +111,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setAddress(settings.address);
     setPhone(settings.phone);
     setReceiptFooter(settings.receiptFooter);
-    setDraftReceiptFont(normalizeReceiptFont(settings.receiptFont));
+    setReceiptOperator(settings.receiptOperator ?? '');
+    setReceiptRegister(settings.receiptRegister ?? '');
+    setDraftTemplate(normalizeReceiptTemplate(settings.receiptTemplate));
+    setDraftFontSize(normalizeReceiptFontSize(settings.receiptFontSize));
   }, [settings]);
 
   useEffect(() => {
@@ -133,6 +145,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         address: address.trim(),
         phone: phone.trim(),
         receiptFooter: receiptFooter.trim() || t.defaultFooter,
+        receiptOperator: receiptOperator.trim() || t.defaultOperator,
+        receiptRegister: receiptRegister.trim() || t.defaultRegister,
       });
       onNotify(t.settingsSaved, 'success');
     } catch {
@@ -168,7 +182,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const bytes = await buildWarehouseTestPrintRasterEscPos(
         settings,
         lang,
-        draftReceiptFont,
+        draftTemplate,
+        draftFontSize,
       );
       await bluetoothPrinter.writeBytes(bytes, {chunkDelayMs: 8});
       onNotify(t.printTestSent, 'success');
@@ -181,18 +196,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handleSaveReceiptFont = async () => {
-    setSavingFont(true);
+  const handleSaveReceiptPreferences = async () => {
+    setSavingTemplate(true);
     try {
       await db.settings.put({
         ...settings,
-        receiptFont: draftReceiptFont,
+        receiptTemplate: draftTemplate,
+        receiptFontSize: draftFontSize,
       });
-      onNotify(t.receiptFontSavedToast, 'success');
+      onNotify(t.receiptTemplateSavedToast, 'success');
     } catch {
       onNotify(t.settingsSaveError, 'error');
     } finally {
-      setSavingFont(false);
+      setSavingTemplate(false);
     }
   };
 
@@ -407,71 +423,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </section>
 
-        {/* Receipt Font Style + Live Preview before saving */}
+        {/* Receipt Template (4 models) + Font Size + Live Preview before saving */}
         <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <Receipt className="h-5 w-5 text-brand" />
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  {t.receiptSectionTitle} · {t.receiptFontTitle}
+                  {t.receiptSectionTitle} · {t.receiptTemplateTitle}
                 </h2>
-                <p className="text-xs text-slate-500">{t.receiptFontDesc}</p>
+                <p className="text-xs text-slate-500">{t.receiptTemplateDesc}</p>
               </div>
             </div>
-            {draftReceiptFont === savedReceiptFont && (
+            {draftTemplate === savedTemplate && draftFontSize === savedFontSize && (
               <span className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {t.receiptFontSavedBadge}
+                {t.receiptTemplateSavedBadge}
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
-            {RECEIPT_FONT_ORDER.map((styleId) => {
-              const cfg = getReceiptFontConfig(styleId);
-              const selected = draftReceiptFont === styleId;
-              const label = getReceiptFontLabel(styleId, lang);
+          {/* 4 Templates */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {RECEIPT_TEMPLATE_ORDER.map((tplId) => {
+              const meta = getReceiptTemplateMeta(tplId);
+              const selected = draftTemplate === tplId;
+              const label = getReceiptTemplateLabel(tplId, lang);
+              const desc = getReceiptTemplateDescription(tplId, lang);
               return (
                 <button
-                  key={styleId}
+                  key={tplId}
                   type="button"
-                  onClick={() => setDraftReceiptFont(styleId)}
-                  className={`flex min-h-[62px] flex-col items-start justify-between rounded-xl border-2 px-3 py-2.5 text-left transition-all ${
+                  onClick={() => setDraftTemplate(tplId)}
+                  className={`flex min-h-[76px] flex-col items-start justify-between rounded-xl border-2 px-3.5 py-3 text-left transition-all ${
                     selected
                       ? 'border-brand bg-brand-50/70 text-brand shadow-sm'
                       : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-1.5">
+                  <div className="flex w-full items-center justify-between gap-2">
                     <span
                       className="text-sm leading-tight"
-                      style={{fontFamily: cfg.cssFamily, fontWeight: cfg.brandWeight}}
+                      style={{fontFamily: meta.cssFamily, fontWeight: meta.boldWeight}}
                     >
                       {label}
                     </span>
                     {selected && <Check className="h-4 w-4 shrink-0 text-brand" />}
                   </div>
-                  <span
-                    className="mt-1 text-xs text-slate-500 tabular-nums"
-                    style={{fontFamily: cfg.cssFamily, fontWeight: cfg.bodyWeight}}
-                  >
-                    000128 · 10×
-                  </span>
+                  <span className="mt-1 text-xs leading-snug text-slate-500">{desc}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Live Model B Receipt Preview BEFORE saving */}
+          {/* Font Size selector (Normal by default) */}
+          <div className="space-y-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              {t.receiptFontSizeLabel}
+            </p>
+            <div className="grid grid-cols-3 gap-2.5">
+              {RECEIPT_FONT_SIZE_ORDER.map((sizeId) => {
+                const selected = draftFontSize === sizeId;
+                return (
+                  <button
+                    key={sizeId}
+                    type="button"
+                    onClick={() => setDraftFontSize(sizeId)}
+                    className={`flex h-11 items-center justify-center rounded-xl border-2 text-sm font-bold transition-all ${
+                      selected
+                        ? 'border-brand bg-brand-50/70 text-brand shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {getReceiptFontSizeLabel(sizeId, lang)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Live Receipt Preview BEFORE saving */}
           <div className="rounded-2xl border border-slate-200 bg-slate-100/80 p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                {t.receiptFontPreviewLabel}
+                {t.receiptTemplatePreviewLabel} · {getReceiptTemplateLabel(draftTemplate, lang)}
               </span>
-              {draftReceiptFont !== savedReceiptFont && (
+              {(draftTemplate !== savedTemplate || draftFontSize !== savedFontSize) && (
                 <span className="text-xs font-semibold text-amber-800">
-                  {t.receiptFontPendingSave}
+                  {t.receiptTemplatePendingSave}
                 </span>
               )}
             </div>
@@ -480,19 +519,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               settings={settings}
               lang={lang}
               isNewSale={true}
-              fontStyle={draftReceiptFont}
+              templateId={draftTemplate}
+              fontSize={draftFontSize}
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
-              onClick={() => void handleSaveReceiptFont()}
-              disabled={savingFont || draftReceiptFont === savedReceiptFont}
+              onClick={() => void handleSaveReceiptPreferences()}
+              disabled={
+                savingTemplate ||
+                (draftTemplate === savedTemplate && draftFontSize === savedFontSize)
+              }
               className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
             >
               <Save className="h-4 w-4" />
-              {savingFont ? t.saving : t.receiptFontSaveBtn}
+              {savingTemplate ? t.saving : t.receiptTemplateSaveBtn}
             </button>
           </div>
         </section>
@@ -649,6 +692,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                {t.operatorInputLabel}
+              </label>
+              <input
+                type="text"
+                value={receiptOperator}
+                onChange={(e) => setReceiptOperator(e.target.value)}
+                placeholder={t.defaultOperator}
+                className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                {t.registerInputLabel}
+              </label>
+              <input
+                type="text"
+                value={receiptRegister}
+                onChange={(e) => setReceiptRegister(e.target.value)}
+                placeholder={t.defaultRegister}
                 className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-slate-900 focus:border-brand focus:outline-none"
               />
             </div>

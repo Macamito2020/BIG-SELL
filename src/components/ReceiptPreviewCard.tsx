@@ -1,23 +1,27 @@
 import React from 'react';
 import {
-  formatReceiptNumberPadded,
-  resolveReceiptFooterText,
-  resolveWarehouseDisplayName,
+  normalizeReceiptFontSize,
+  normalizeReceiptTemplate,
   translations,
   type Language,
-  type ReceiptFontStyle,
+  type ReceiptFontSize,
+  type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
 } from '../types/warehouse';
-import {formatDateShort, formatTimeShort} from '../utils/format';
-import {getReceiptFontConfig} from '../services/receiptFonts';
+import {
+  buildReceiptViewData,
+  getReceiptFontSizeScale,
+  getReceiptTemplateMeta,
+} from '../services/receiptTemplates';
 
 interface ReceiptPreviewCardProps {
   sale: WarehouseSale;
   settings: WarehouseSettings;
   lang: Language;
   isNewSale?: boolean;
-  fontStyle?: ReceiptFontStyle;
+  templateId?: ReceiptTemplateId;
+  fontSize?: ReceiptFontSize;
   onProductClick?: (productId: number) => void;
 }
 
@@ -26,115 +30,453 @@ export const ReceiptPreviewCard: React.FC<ReceiptPreviewCardProps> = ({
   settings,
   lang,
   isNewSale = true,
-  fontStyle,
+  templateId,
+  fontSize,
   onProductClick,
 }) => {
   const t = translations[lang] || translations.pt;
-  const activeFont = fontStyle ?? settings.receiptFont ?? 'default';
-  const cfg = getReceiptFontConfig(activeFont);
+  const activeTemplate = normalizeReceiptTemplate(templateId ?? settings.receiptTemplate);
+  const activeSize = normalizeReceiptFontSize(fontSize ?? settings.receiptFontSize);
+  const meta = getReceiptTemplateMeta(activeTemplate);
+  const scale = getReceiptFontSizeScale(activeSize);
+  const data = buildReceiptViewData(sale, settings, lang, !isNewSale);
 
-  const receiptNum = formatReceiptNumberPadded(sale.receiptNumber, sale.sequenceNumber);
-  const warehouseName = resolveWarehouseDisplayName(settings, lang);
-  const footerText = resolveReceiptFooterText(settings, lang);
-  const formattedDateTime = `${formatDateShort(sale.createdAt)} · ${formatTimeShort(sale.createdAt)}`;
+  const fz = (px: number) => `${(px * scale).toFixed(2)}px`;
 
-  return (
-    <div
-      className="mx-auto max-w-[270px] rounded-md border border-slate-200 bg-white px-4 py-3 text-black shadow-sm"
-      style={{fontFamily: cfg.cssFamily}}
-    >
-      {/* Warehouse */}
-      <div className="text-center leading-tight">
+  const renderStatusBlock = (compact = false) => {
+    if (data.isVoided) {
+      return (
         <div
-          className="text-[14px] text-black tracking-[0.02em]"
-          style={{fontWeight: cfg.brandWeight}}
+          className={`${compact ? 'my-1.5' : 'my-2'} border border-red-600 bg-red-50 px-2 py-1 text-center font-bold text-red-700`}
+          style={{fontSize: fz(10.5)}}
         >
-          {warehouseName}
-        </div>
-      </div>
-
-      {sale.status === 'voided' ? (
-        <div className="mt-2 border border-red-600 bg-red-50 px-2 py-1 text-center text-[11px] font-bold text-red-700">
           *** {t.voidedReceiptBanner} ***
-          {sale.voidReason && (
+          {data.voidReason && (
             <div className="mt-0.5 font-normal text-red-600">
-              {t.reasonLabel}: {sale.voidReason}
+              {t.reasonLabel}: {data.voidReason}
             </div>
           )}
         </div>
-      ) : !isNewSale ? (
-        <div className="mt-1.5 text-center text-[10px] font-bold tracking-wider text-slate-500">
+      );
+    }
+    if (data.isReprint) {
+      return (
+        <div
+          className={`${compact ? 'my-1' : 'my-1.5'} text-center font-bold tracking-wider text-slate-700`}
+          style={{fontSize: fz(10)}}
+        >
           {t.reprintNotice}
         </div>
-      ) : null}
+      );
+    }
+    return null;
+  };
 
-      {/* Solid black banner */}
+  const renderItemName = (
+    name: string,
+    productId: number,
+    className: string,
+    fontWeight?: number,
+  ) => {
+    if (onProductClick) {
+      return (
+        <button
+          type="button"
+          onClick={() => onProductClick(productId)}
+          className={`min-w-0 flex-1 break-words text-left hover:text-brand ${className}`}
+          style={fontWeight ? {fontWeight} : undefined}
+        >
+          {name}
+        </button>
+      );
+    }
+    return (
+      <span
+        className={`min-w-0 flex-1 break-words ${className}`}
+        style={fontWeight ? {fontWeight} : undefined}
+      >
+        {name}
+      </span>
+    );
+  };
+
+  // 1. CAFÉ — centered header, dashed dividers, qty + product list, total units, final message
+  if (activeTemplate === 'cafe') {
+    return (
       <div
-        className="mt-2.5 bg-black py-1.5 text-center text-[11px] tracking-[0.12em] text-white"
-        style={{fontWeight: cfg.bannerWeight}}
+        className="mx-auto max-w-[300px] rounded-md border border-slate-200 bg-white px-3.5 py-3 text-black shadow-sm"
+        style={{fontFamily: meta.cssFamily}}
       >
-        {t.receiptBannerText}
-      </div>
+        <div className="text-center leading-tight">
+          <div style={{fontSize: fz(17.5), fontWeight: meta.boldWeight}}>
+            {data.warehouseName}
+          </div>
+          {data.address && (
+            <div className="mt-0.5 text-slate-800" style={{fontSize: fz(12.5)}}>
+              {data.address}
+            </div>
+          )}
+          {data.phone && (
+            <div className="text-slate-800 tabular-nums" style={{fontSize: fz(12.5)}}>
+              {t.phoneLabel}: {data.phone}
+            </div>
+          )}
+        </div>
 
-      {/* Huge receipt number */}
-      <div
-        className="py-2 text-center text-[40px] leading-none tracking-[0.06em] text-black tabular-nums"
-        style={{fontWeight: cfg.numberWeight}}
-      >
-        {receiptNum}
-      </div>
+        <div
+          className="mt-2 flex items-center justify-between gap-2 text-slate-900"
+          style={{fontSize: fz(12)}}
+        >
+          <span className="truncate">{data.operator}</span>
+          <span className="shrink-0 tabular-nums">{data.register}</span>
+        </div>
 
-      {/* Date & time */}
-      <div
-        className="pb-2 text-center text-[10.5px] text-slate-600 tabular-nums"
-        style={{fontWeight: cfg.subWeight}}
-      >
-        {formattedDateTime}
-      </div>
+        <div className="my-1.5 border-t border-dashed border-black" />
 
-      {/* Dashed divider */}
-      <div className="border-t border-dashed border-black" />
+        <div className="text-center leading-tight">
+          <div
+            className="tabular-nums text-black"
+            style={{fontSize: fz(14), fontWeight: meta.boldWeight}}
+          >
+            {t.receiptNoShort} {data.receiptNum}
+          </div>
+          <div
+            className="mt-0.5 tabular-nums text-slate-800"
+            style={{fontSize: fz(12.5)}}
+          >
+            {data.dateTimeStr}
+          </div>
+        </div>
 
-      {/* Items: qty x name */}
-      <ul
-        className="space-y-1.5 py-2.5 text-[12px] leading-snug"
-        style={{fontWeight: cfg.bodyWeight}}
-      >
-        {sale.items.map((item, idx) => (
-          <li key={`${item.productId}-${idx}`} className="flex items-start gap-2">
-            <span
-              className="min-w-[2.4rem] shrink-0 text-black tabular-nums"
-              style={{fontWeight: cfg.qtyWeight}}
-            >
-              {item.quantity}×
-            </span>
-            {onProductClick ? (
-              <button
-                type="button"
-                onClick={() => onProductClick(item.productId)}
-                className="min-w-0 flex-1 break-words text-left text-slate-900 hover:text-brand"
-                style={{fontWeight: cfg.bodyWeight}}
+        {renderStatusBlock(true)}
+
+        <div className="my-1.5 border-t border-dashed border-black" />
+
+        <ul className="space-y-1 py-1 leading-snug" style={{fontSize: fz(14)}}>
+          {sale.items.map((item, idx) => (
+            <li key={`${item.productId}-${idx}`} className="flex items-start gap-2">
+              <span
+                className="min-w-[2rem] shrink-0 text-right tabular-nums text-black"
+                style={{fontWeight: meta.boldWeight}}
               >
-                {item.name}
-              </button>
-            ) : (
-              <span className="min-w-0 flex-1 break-words text-slate-900">
-                {item.name}
+                {item.quantity}
               </span>
-            )}
-          </li>
-        ))}
-      </ul>
+              {renderItemName(item.name, item.productId, 'text-slate-900', meta.regularWeight)}
+            </li>
+          ))}
+        </ul>
 
-      {/* Dashed divider */}
-      <div className="border-t border-dashed border-black" />
+        <div
+          className="mt-1.5 flex items-center justify-between border-t border-dotted border-slate-400 pt-1.5 text-black tabular-nums"
+          style={{fontSize: fz(14), fontWeight: meta.boldWeight}}
+        >
+          <span>{t.totalUnitsLabel}</span>
+          <span>{data.totalUnits}</span>
+        </div>
 
-      {/* Footer */}
+        <div className="my-2 flex items-center gap-1.5 text-slate-800" style={{fontSize: fz(11.5)}}>
+          <span className="flex-1 border-t border-dashed border-black" />
+          <span className="shrink-0">{t.cafeClosedDivider}</span>
+          <span className="flex-1 border-t border-dashed border-black" />
+        </div>
+
+        <div
+          className="text-center leading-snug text-slate-800"
+          style={{fontSize: fz(12.5)}}
+        >
+          {data.footerText}
+        </div>
+      </div>
+    );
+  }
+
+  // 2. LOJA — sans-serif, bold name & title, number/register/operator, solid-line Items | Qty table
+  if (activeTemplate === 'loja') {
+    return (
       <div
-        className="pt-2 text-center text-[10.5px] leading-tight text-slate-700"
-        style={{fontWeight: cfg.subWeight}}
+        className="mx-auto max-w-[300px] rounded-md border border-slate-200 bg-white px-3.5 py-3 text-black shadow-sm"
+        style={{fontFamily: meta.cssFamily}}
       >
-        {footerText}
+        <div className="text-center leading-tight">
+          <div style={{fontSize: fz(15.5), fontWeight: meta.boldWeight}}>
+            {data.warehouseName}
+          </div>
+          {data.address && (
+            <div className="mt-0.5 text-slate-700" style={{fontSize: fz(11)}}>
+              {data.address}
+            </div>
+          )}
+          {data.phone && (
+            <div className="text-slate-700 tabular-nums" style={{fontSize: fz(11)}}>
+              {data.phone}
+            </div>
+          )}
+          <div
+            className="mt-2 text-black"
+            style={{fontSize: fz(14), fontWeight: meta.boldWeight}}
+          >
+            {t.lojaReceiptTitle}
+          </div>
+          <div className="mt-0.5 tabular-nums text-slate-700" style={{fontSize: fz(11)}}>
+            {data.dateTimeStr}
+          </div>
+        </div>
+
+        {renderStatusBlock()}
+
+        <div
+          className="mt-2.5 space-y-0.5 text-slate-900"
+          style={{fontSize: fz(11.5)}}
+        >
+          <div className="tabular-nums">
+            {t.receiptNoShort}: {data.receiptNum}
+          </div>
+          <div>
+            {t.registerLabel}: {data.register}
+          </div>
+          <div>
+            {t.operatorLabel}: {data.operator}
+          </div>
+        </div>
+
+        {/* Table Header */}
+        <div
+          className="mt-2.5 flex items-center justify-between border-b border-black pb-1 text-black"
+          style={{fontSize: fz(11.5), fontWeight: meta.boldWeight}}
+        >
+          <span>{t.lojaItemsCol}</span>
+          <span>{t.lojaQtyCol}</span>
+        </div>
+
+        {/* Table Body */}
+        <ul className="space-y-1.5 py-2 leading-snug" style={{fontSize: fz(11.5)}}>
+          {sale.items.map((item, idx) => (
+            <li key={`${item.productId}-${idx}`} className="flex items-start justify-between gap-2">
+              {renderItemName(item.name, item.productId, 'text-slate-900', meta.mediumWeight)}
+              <span
+                className="shrink-0 text-right tabular-nums text-black"
+                style={{fontWeight: meta.boldWeight}}
+              >
+                {item.quantity}
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        {/* Table Bottom Solid Line + Summary */}
+        <div
+          className="flex items-center justify-between border-t border-black pt-1.5 text-black tabular-nums"
+          style={{fontSize: fz(12), fontWeight: meta.boldWeight}}
+        >
+          <span>{t.totalUnitsLabel}</span>
+          <span>{data.totalUnits}</span>
+        </div>
+
+        <div className="mt-2 border-t border-slate-900 pt-2 text-center leading-snug text-slate-800" style={{fontSize: fz(11)}}>
+          {data.footerText}
+        </div>
+      </div>
+    );
+  }
+
+  // 3. RESTAURANTE — monospace, centered order number, double dividers (====), moderate total units
+  if (activeTemplate === 'restaurante') {
+    return (
+      <div
+        className="mx-auto max-w-[300px] rounded-md border border-slate-200 bg-white px-3 py-3 text-black shadow-sm"
+        style={{fontFamily: meta.cssFamily}}
+      >
+        <div className="text-center leading-tight">
+          <div style={{fontSize: fz(13.5), fontWeight: meta.boldWeight}}>
+            {data.warehouseName}
+          </div>
+          {data.address && (
+            <div className="mt-0.5 text-slate-800" style={{fontSize: fz(10.5)}}>
+              {data.address}
+            </div>
+          )}
+          {data.phone && (
+            <div className="text-slate-800 tabular-nums" style={{fontSize: fz(10.5)}}>
+              {t.phoneLabel}: {data.phone}
+            </div>
+          )}
+        </div>
+
+        <div
+          className="my-2 text-center tabular-nums text-black"
+          style={{fontSize: fz(13.5), fontWeight: meta.boldWeight}}
+        >
+          {t.orderLabel} {data.receiptNum}
+        </div>
+
+        {renderStatusBlock(true)}
+
+        <div className="space-y-0.5 text-slate-900" style={{fontSize: fz(10.5)}}>
+          <div className="tabular-nums">
+            {t.dateAndTime}: {data.dateStr} {data.timeStr}
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate">
+              {t.operatorLabel}: {data.operator}
+            </span>
+            <span className="shrink-0 tabular-nums">{data.register}</span>
+          </div>
+        </div>
+
+        <div className="my-1.5 border-y-[1.5px] border-double border-black py-[1px] text-[0px] leading-none" />
+
+        <ul className="space-y-1 py-1 leading-snug" style={{fontSize: fz(11.5)}}>
+          {sale.items.map((item, idx) => (
+            <li key={`${item.productId}-${idx}`} className="flex items-start justify-between gap-2">
+              {renderItemName(item.name, item.productId, 'text-slate-900', meta.regularWeight)}
+              <span
+                className="shrink-0 text-right tabular-nums text-black"
+                style={{fontWeight: meta.boldWeight}}
+              >
+                {item.quantity}x
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        <div className="my-1.5 border-t border-dashed border-black" />
+
+        <div className="text-slate-900 tabular-nums" style={{fontSize: fz(11)}}>
+          {t.totalItemsLabel(data.itemCount)}
+        </div>
+
+        <div className="my-1.5 border-y-[1.5px] border-double border-black py-[1px] text-[0px] leading-none" />
+
+        <div
+          className="flex items-center justify-between py-0.5 text-black tabular-nums"
+          style={{fontSize: fz(13.5), fontWeight: meta.boldWeight}}
+        >
+          <span>{t.totalUnitsLabel}</span>
+          <span>{data.totalUnits}</span>
+        </div>
+
+        <div
+          className="mt-2 text-center leading-snug text-slate-800"
+          style={{fontSize: fz(10.5)}}
+        >
+          {data.footerText}
+        </div>
+      </div>
+    );
+  }
+
+  // 4. PAGAMENTO — monospace, title between ***, operator/date/number top, aligned column blocks, final message
+  const statusText = data.isVoided ? t.statusVoidedText : t.statusValidText;
+  return (
+    <div
+      className="mx-auto max-w-[300px] rounded-md border border-slate-200 bg-white px-3 py-3 text-black shadow-sm"
+      style={{fontFamily: meta.cssFamily}}
+    >
+      <div className="text-center leading-tight">
+        <div style={{fontSize: fz(12.5), fontWeight: meta.boldWeight}}>
+          {data.warehouseName.toUpperCase()}
+        </div>
+        <div
+          className="mt-0.5 text-black"
+          style={{fontSize: fz(10.5), fontWeight: meta.boldWeight}}
+        >
+          *** {t.pagamentoTitle} ***
+        </div>
+      </div>
+
+      {renderStatusBlock(true)}
+
+      {/* Top metadata columns */}
+      <div
+        className="mt-2 space-y-0.5 tabular-nums text-slate-900"
+        style={{fontSize: fz(10.5)}}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate">
+            {t.operShortLabel}: {data.operator}
+          </span>
+          <span className="shrink-0">{data.register}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            {t.dateLabel}: {data.dateStr}
+          </span>
+          <span className="shrink-0 font-bold">Nº: {data.receiptNum}</span>
+        </div>
+      </div>
+
+      {/* Block 1: Aligned item columns */}
+      <div className="mt-2.5" style={{fontSize: fz(10.5)}}>
+        <div
+          className="grid grid-cols-[2rem_minmax(0,1fr)_2.5rem] gap-1 border-b border-dotted border-black pb-0.5 text-black"
+          style={{fontWeight: meta.boldWeight}}
+        >
+          <span>#</span>
+          <span>{t.productCol}</span>
+          <span className="text-right">{t.lojaQtyCol}</span>
+        </div>
+        <ul className="space-y-1 py-1.5 leading-snug">
+          {sale.items.map((item, idx) => (
+            <li
+              key={`${item.productId}-${idx}`}
+              className="grid grid-cols-[2rem_minmax(0,1fr)_2.5rem] items-start gap-1"
+            >
+              <span className="tabular-nums text-slate-700">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
+              {renderItemName(item.name, item.productId, 'text-slate-900', meta.regularWeight)}
+              <span
+                className="text-right tabular-nums text-black"
+                style={{fontWeight: meta.boldWeight}}
+              >
+                {item.quantity}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {/* Block 2: Summary detail aligned columns */}
+      <div
+        className="mt-1.5 space-y-0.5 border-t border-dotted border-black pt-1.5 tabular-nums text-slate-900"
+        style={{fontSize: fz(10.5)}}
+      >
+        <div style={{fontWeight: meta.boldWeight}}>{t.pagamentoSummaryTitle}</div>
+        <div className="flex items-center justify-between gap-2">
+          <span>{t.distinctItemsLabel}</span>
+          <span>{data.itemCount}</span>
+        </div>
+        <div
+          className="flex items-center justify-between gap-2 text-black"
+          style={{fontWeight: meta.boldWeight}}
+        >
+          <span>{t.totalUnitsLabel}</span>
+          <span>{data.totalUnits}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span>{t.statusLabel}</span>
+          <span>{statusText}</span>
+        </div>
+      </div>
+
+      {/* Bottom date/time row */}
+      <div
+        className="mt-2 flex items-center justify-between gap-2 tabular-nums text-slate-800"
+        style={{fontSize: fz(10.5)}}
+      >
+        <span>
+          {t.dateLabel}: {data.dateStr}
+        </span>
+        <span>
+          {t.timeLabel}: {data.timeStr}
+        </span>
+      </div>
+
+      <div
+        className="mt-2 text-center leading-snug text-slate-800"
+        style={{fontSize: fz(10.5)}}
+      >
+        {data.footerText}
       </div>
     </div>
   );

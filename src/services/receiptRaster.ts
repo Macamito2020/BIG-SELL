@@ -1,15 +1,19 @@
 import {
-  formatReceiptNumberPadded,
-  resolveReceiptFooterText,
-  resolveWarehouseDisplayName,
+  normalizeReceiptFontSize,
+  normalizeReceiptTemplate,
   translations,
   type Language,
-  type ReceiptFontStyle,
+  type ReceiptFontSize,
+  type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
 } from '../types/warehouse';
-import {formatDateShort, formatTimeShort} from '../utils/format';
-import {ensureReceiptFontLoaded, getReceiptFontConfig} from './receiptFonts';
+import {
+  buildReceiptViewData,
+  ensureTemplateFontsLoaded,
+  getReceiptFontSizeScale,
+  getReceiptTemplateMeta,
+} from './receiptTemplates';
 
 // Standard 58mm thermal printable width at 203 DPI (48mm = 384 dots = 48 bytes/row)
 const PRINT_WIDTH_PX = 384;
@@ -78,207 +82,459 @@ function wrapCanvasText(
   return lines.length ? lines : [''];
 }
 
-function measureReceiptLayout(
-  ctx: CanvasRenderingContext2D,
+interface DrawOp {
+  height: number;
+  draw: (ctx: CanvasRenderingContext2D, topY: number) => void;
+}
+
+function buildReceiptOps(
+  measureCtx: CanvasRenderingContext2D,
   sale: WarehouseSale,
   settings: WarehouseSettings,
   lang: Language,
   isReprint: boolean,
-  fontStyle: ReceiptFontStyle,
-): {
-  totalHeight: number;
-  draw: (targetCtx: CanvasRenderingContext2D) => void;
-} {
+  templateId: ReceiptTemplateId,
+  fontSize: ReceiptFontSize,
+): DrawOp[] {
   const t = translations[lang] || translations.pt;
-  const cfg = getReceiptFontConfig(fontStyle);
-  const s = cfg.baseScale;
+  const meta = getReceiptTemplateMeta(templateId);
+  const scale = getReceiptFontSizeScale(fontSize) * meta.baseScale;
+  const data = buildReceiptViewData(sale, settings, lang, isReprint);
 
-  const warehouseName = resolveWarehouseDisplayName(settings, lang);
-  const receiptNum = formatReceiptNumberPadded(sale.receiptNumber, sale.sequenceNumber);
-  const footerText = resolveReceiptFooterText(settings, lang);
-  const dateTimeText = `${formatDateShort(sale.createdAt)} · ${formatTimeShort(sale.createdAt)}`;
+  const fontStr = (weight: number, px: number) =>
+    `${weight} ${Math.max(11, Math.round(px))}px ${meta.canvasFamily}`;
+  const sz = (base: number) => Math.max(11, Math.round(base * scale));
 
-  const storeFontSize = Math.round(21 * s);
-  const bannerFontSize = Math.round(16 * s);
-  const dateFontSize = Math.round(15 * s);
-  const itemFontSize = Math.round(17 * s);
-  const footerFontSize = Math.round(15 * s);
+  const ops: DrawOp[] = [];
+  const leftX = PADDING_X;
+  const rightX = PRINT_WIDTH_PX - PADDING_X;
+  const centerX = PRINT_WIDTH_PX / 2;
 
-  const fontStr = (weight: number, px: number) => `${weight} ${px}px ${cfg.canvasFamily}`;
+  const pushGap = (px: number) => {
+    ops.push({height: Math.max(1, Math.round(px)), draw: () => {}});
+  };
 
-  // Pre-calculate wrapped lines using ctx
-  ctx.font = fontStr(cfg.brandWeight, storeFontSize);
-  const storeLines = wrapCanvasText(ctx, warehouseName, CONTENT_WIDTH_PX);
-
-  let statusLines: string[] = [];
-  if (sale.status === 'voided') {
-    ctx.font = fontStr(cfg.brandWeight, Math.round(16 * s));
-    statusLines = [`*** ${t.voidedReceiptBanner} ***`];
-    if (sale.voidReason) {
-      ctx.font = fontStr(cfg.bodyWeight, Math.round(14 * s));
-      statusLines.push(...wrapCanvasText(ctx, `${t.reasonLabel}: ${sale.voidReason}`, CONTENT_WIDTH_PX));
-    }
-  } else if (isReprint) {
-    statusLines = [t.reprintNotice];
-  }
-
-  // Fit receipt number dynamically inside CONTENT_WIDTH_PX
-  let numFontSize = Math.round(64 * (fontStyle === 'condensed' ? 1.06 : 1));
-  while (numFontSize > 26) {
-    ctx.font = fontStr(cfg.numberWeight, numFontSize);
-    if (ctx.measureText(receiptNum).width <= CONTENT_WIDTH_PX - 4) break;
-    numFontSize -= 2;
-  }
-
-  // Items layout
-  ctx.font = fontStr(cfg.qtyWeight, itemFontSize);
-  let maxQtyWidth = 0;
-  for (const item of sale.items) {
-    const w = ctx.measureText(`${item.quantity}×`).width;
-    if (w > maxQtyWidth) maxQtyWidth = w;
-  }
-  const qtyColWidth = Math.ceil(maxQtyWidth) + 10;
-  const nameMaxWidth = Math.max(120, CONTENT_WIDTH_PX - qtyColWidth);
-
-  ctx.font = fontStr(cfg.bodyWeight, itemFontSize);
-  const itemBlocks = sale.items.map((item) => ({
-    qtyText: `${item.quantity}×`,
-    nameLines: wrapCanvasText(ctx, item.name, nameMaxWidth),
-  }));
-
-  ctx.font = fontStr(cfg.subWeight, footerFontSize);
-  const footerLines = wrapCanvasText(ctx, footerText, CONTENT_WIDTH_PX);
-
-  const subLineH = Math.round(storeFontSize * 1.2);
-  const itemLineH = Math.round(itemFontSize * 1.28);
-  const footerLineH = Math.round(footerFontSize * 1.28);
-  const bannerHeight = 32;
-
-  // Compute tight height top-to-bottom
-  let cursorY = 6;
-  const storeStartY = cursorY + storeFontSize;
-  cursorY = storeStartY + (storeLines.length - 1) * subLineH + 6;
-
-  let statusStartY = 0;
-  if (statusLines.length > 0) {
-    statusStartY = cursorY + 15;
-    cursorY = statusStartY + (statusLines.length - 1) * 18 + 6;
-  }
-
-  const bannerTop = cursorY + 4;
-  cursorY = bannerTop + bannerHeight;
-
-  const numY = cursorY + Math.round(numFontSize * 0.88) + 8;
-  cursorY = numY + 10;
-
-  const dateY = cursorY + dateFontSize;
-  cursorY = dateY + 10;
-
-  const topDashY = cursorY;
-  cursorY = topDashY + 10;
-
-  const itemOffsets: {y: number; qtyText: string; nameLines: string[]}[] = [];
-  for (let i = 0; i < itemBlocks.length; i++) {
-    const startY = cursorY + itemFontSize;
-    itemOffsets.push({
-      y: startY,
-      qtyText: itemBlocks[i].qtyText,
-      nameLines: itemBlocks[i].nameLines,
-    });
-    cursorY = startY + (itemBlocks[i].nameLines.length - 1) * itemLineH + 8;
-  }
-
-  const bottomDashY = cursorY + 4;
-  cursorY = bottomDashY + 10;
-
-  const footerStartY = cursorY + footerFontSize;
-  cursorY = footerStartY + (footerLines.length - 1) * footerLineH + 6;
-
-  const totalHeight = Math.ceil(cursorY);
-
-  const draw = (targetCtx: CanvasRenderingContext2D) => {
-    const center = PRINT_WIDTH_PX / 2;
-
-    targetCtx.fillStyle = '#ffffff';
-    targetCtx.fillRect(0, 0, PRINT_WIDTH_PX, totalHeight);
-    targetCtx.textBaseline = 'alphabetic';
-
-    // 1. Warehouse name
-    targetCtx.fillStyle = '#000000';
-    targetCtx.textAlign = 'center';
-    targetCtx.font = fontStr(cfg.brandWeight, storeFontSize);
-    storeLines.forEach((line, idx) => {
-      targetCtx.fillText(line, center, storeStartY + idx * subLineH);
-    });
-
-    // Optional void/reprint tag
-    if (statusLines.length > 0) {
-      statusLines.forEach((line, idx) => {
-        targetCtx.font = fontStr(idx === 0 ? cfg.brandWeight : cfg.bodyWeight, idx === 0 ? 15 : 13);
-        targetCtx.fillText(line, center, statusStartY + idx * 18);
-      });
-    }
-
-    // 3. Solid black banner: RECIBO Nº / RECEIPT NO.
-    targetCtx.fillStyle = '#000000';
-    targetCtx.fillRect(PADDING_X, bannerTop, CONTENT_WIDTH_PX, bannerHeight);
-    targetCtx.fillStyle = '#ffffff';
-    targetCtx.font = fontStr(cfg.bannerWeight, bannerFontSize);
-    targetCtx.textBaseline = 'middle';
-    targetCtx.fillText(t.receiptBannerText, center, bannerTop + bannerHeight / 2 + 1);
-    targetCtx.textBaseline = 'alphabetic';
-
-    // 4. Huge receipt number
-    targetCtx.fillStyle = '#000000';
-    targetCtx.font = fontStr(cfg.numberWeight, numFontSize);
-    targetCtx.fillText(receiptNum, center, numY);
-
-    // 5. Date & time
-    targetCtx.font = fontStr(cfg.subWeight, dateFontSize);
-    targetCtx.fillText(dateTimeText, center, dateY);
-
-    // 6. Top dashed line
-    targetCtx.save();
-    targetCtx.strokeStyle = '#000000';
-    targetCtx.lineWidth = 2;
-    targetCtx.setLineDash([6, 4]);
-    targetCtx.beginPath();
-    targetCtx.moveTo(PADDING_X, topDashY);
-    targetCtx.lineTo(PRINT_WIDTH_PX - PADDING_X, topDashY);
-    targetCtx.stroke();
-    targetCtx.restore();
-
-    // 7. Products (qty + wrapped name)
-    targetCtx.textAlign = 'left';
-    for (const block of itemOffsets) {
-      targetCtx.font = fontStr(cfg.qtyWeight, itemFontSize);
-      targetCtx.fillText(block.qtyText, PADDING_X, block.y);
-      targetCtx.font = fontStr(cfg.bodyWeight, itemFontSize);
-      block.nameLines.forEach((line, idx) => {
-        targetCtx.fillText(line, PADDING_X + qtyColWidth, block.y + idx * itemLineH);
-      });
-    }
-
-    // 8. Bottom dashed line
-    targetCtx.save();
-    targetCtx.strokeStyle = '#000000';
-    targetCtx.lineWidth = 2;
-    targetCtx.setLineDash([6, 4]);
-    targetCtx.beginPath();
-    targetCtx.moveTo(PADDING_X, bottomDashY);
-    targetCtx.lineTo(PRINT_WIDTH_PX - PADDING_X, bottomDashY);
-    targetCtx.stroke();
-    targetCtx.restore();
-
-    // 9. Footer
-    targetCtx.textAlign = 'center';
-    targetCtx.font = fontStr(cfg.subWeight, footerFontSize);
-    footerLines.forEach((line, idx) => {
-      targetCtx.fillText(line, center, footerStartY + idx * footerLineH);
+  const pushLine = (
+    text: string,
+    opts: {
+      px: number;
+      weight?: number;
+      align?: 'left' | 'center' | 'right';
+      lineH?: number;
+      maxWidth?: number;
+      x?: number;
+    },
+  ) => {
+    const weight = opts.weight ?? meta.regularWeight;
+    const f = fontStr(weight, opts.px);
+    measureCtx.font = f;
+    const lines = wrapCanvasText(measureCtx, text, opts.maxWidth ?? CONTENT_WIDTH_PX);
+    const lh = opts.lineH ?? Math.round(opts.px * 1.28);
+    const align = opts.align ?? 'left';
+    const anchorX = opts.x ?? (align === 'center' ? centerX : align === 'right' ? rightX : leftX);
+    ops.push({
+      height: lines.length * lh,
+      draw: (ctx, topY) => {
+        ctx.fillStyle = '#000000';
+        ctx.font = f;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'top';
+        lines.forEach((ln, idx) => {
+          ctx.fillText(ln, anchorX, topY + idx * lh);
+        });
+      },
     });
   };
 
-  return {totalHeight, draw};
+  const pushPair = (
+    leftText: string,
+    rightText: string,
+    opts: {
+      px: number;
+      leftWeight?: number;
+      rightWeight?: number;
+      lineH?: number;
+    },
+  ) => {
+    const lWeight = opts.leftWeight ?? meta.regularWeight;
+    const rWeight = opts.rightWeight ?? lWeight;
+    const lf = fontStr(lWeight, opts.px);
+    const rf = fontStr(rWeight, opts.px);
+    const lh = opts.lineH ?? Math.round(opts.px * 1.28);
+    measureCtx.font = rf;
+    const rw = Math.ceil(measureCtx.measureText(rightText).width);
+    const leftMaxW = Math.max(80, CONTENT_WIDTH_PX - rw - 10);
+    measureCtx.font = lf;
+    const leftLines = wrapCanvasText(measureCtx, leftText, leftMaxW);
+
+    ops.push({
+      height: leftLines.length * lh,
+      draw: (ctx, topY) => {
+        ctx.fillStyle = '#000000';
+        ctx.textBaseline = 'top';
+        ctx.font = lf;
+        ctx.textAlign = 'left';
+        leftLines.forEach((ln, idx) => {
+          ctx.fillText(ln, leftX, topY + idx * lh);
+        });
+        ctx.font = rf;
+        ctx.textAlign = 'right';
+        ctx.fillText(rightText, rightX, topY);
+      },
+    });
+  };
+
+  const pushDivider = (kind: 'dashed' | 'solid' | 'double' | 'dotted', padY = 6) => {
+    const totalH = padY * 2 + (kind === 'double' ? 6 : 2);
+    ops.push({
+      height: totalH,
+      draw: (ctx, topY) => {
+        const y = topY + padY + 1;
+        ctx.save();
+        ctx.strokeStyle = '#000000';
+        if (kind === 'dashed') {
+          ctx.lineWidth = 2;
+          ctx.setLineDash([7, 5]);
+          ctx.beginPath();
+          ctx.moveTo(leftX, y);
+          ctx.lineTo(rightX, y);
+          ctx.stroke();
+        } else if (kind === 'dotted') {
+          ctx.lineWidth = 2;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(leftX, y);
+          ctx.lineTo(rightX, y);
+          ctx.stroke();
+        } else if (kind === 'double') {
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(leftX, y);
+          ctx.lineTo(rightX, y);
+          ctx.moveTo(leftX, y + 5);
+          ctx.lineTo(rightX, y + 5);
+          ctx.stroke();
+        } else {
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(leftX, y);
+          ctx.lineTo(rightX, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      },
+    });
+  };
+
+  const pushLabeledDash = (label: string, px: number) => {
+    const f = fontStr(meta.regularWeight, px);
+    const totalH = Math.round(px * 1.4) + 6;
+    ops.push({
+      height: totalH,
+      draw: (ctx, topY) => {
+        ctx.save();
+        ctx.font = f;
+        ctx.fillStyle = '#000000';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const midY = topY + totalH / 2;
+        const textW = Math.ceil(ctx.measureText(label).width);
+        const gapHalf = textW / 2 + 8;
+
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        if (centerX - gapHalf > leftX) {
+          ctx.beginPath();
+          ctx.moveTo(leftX, midY);
+          ctx.lineTo(centerX - gapHalf, midY);
+          ctx.stroke();
+        }
+        if (centerX + gapHalf < rightX) {
+          ctx.beginPath();
+          ctx.moveTo(centerX + gapHalf, midY);
+          ctx.lineTo(rightX, midY);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.fillText(label, centerX, midY);
+        ctx.restore();
+      },
+    });
+  };
+
+  const pushStatusIfNeeded = (px: number) => {
+    if (data.isVoided) {
+      pushGap(4);
+      pushLine(`*** ${t.voidedReceiptBanner} ***`, {
+        px,
+        weight: meta.boldWeight,
+        align: 'center',
+      });
+      if (data.voidReason) {
+        pushLine(`${t.reasonLabel}: ${data.voidReason}`, {
+          px: Math.max(12, px - 2),
+          weight: meta.regularWeight,
+          align: 'center',
+        });
+      }
+      pushGap(4);
+    } else if (data.isReprint) {
+      pushGap(3);
+      pushLine(t.reprintNotice, {
+        px: Math.max(12, px - 1),
+        weight: meta.boldWeight,
+        align: 'center',
+      });
+      pushGap(3);
+    }
+  };
+
+  const pushColumnItemRow = (
+    col1: string,
+    col1Width: number,
+    col2: string,
+    col3: string,
+    col3Width: number,
+    px: number,
+    weights: {c1: number; c2: number; c3: number},
+  ) => {
+    const f1 = fontStr(weights.c1, px);
+    const f2 = fontStr(weights.c2, px);
+    const f3 = fontStr(weights.c3, px);
+    const lh = Math.round(px * 1.28);
+    const col2X = leftX + col1Width + 6;
+    const col2MaxW = Math.max(80, CONTENT_WIDTH_PX - col1Width - col3Width - 12);
+    measureCtx.font = f2;
+    const nameLines = wrapCanvasText(measureCtx, col2, col2MaxW);
+
+    ops.push({
+      height: nameLines.length * lh,
+      draw: (ctx, topY) => {
+        ctx.fillStyle = '#000000';
+        ctx.textBaseline = 'top';
+        ctx.font = f1;
+        ctx.textAlign = 'left';
+        ctx.fillText(col1, leftX, topY);
+        ctx.font = f2;
+        ctx.textAlign = 'left';
+        nameLines.forEach((ln, idx) => {
+          ctx.fillText(ln, col2X, topY + idx * lh);
+        });
+        ctx.font = f3;
+        ctx.textAlign = 'right';
+        ctx.fillText(col3, rightX, topY);
+      },
+    });
+  };
+
+  pushGap(4);
+
+  // =========================================================================
+  // 1. CAFÉ
+  // =========================================================================
+  if (templateId === 'cafe') {
+    pushLine(data.warehouseName, {px: sz(22), weight: meta.boldWeight, align: 'center'});
+    if (data.address) {
+      pushLine(data.address, {px: sz(16), align: 'center'});
+    }
+    if (data.phone) {
+      pushLine(`${t.phoneLabel}: ${data.phone}`, {px: sz(16), align: 'center'});
+    }
+    pushGap(6);
+    pushPair(data.operator, data.register, {px: sz(15)});
+    pushDivider('dashed', 5);
+    pushLine(`${t.receiptNoShort} ${data.receiptNum}`, {
+      px: sz(17),
+      weight: meta.boldWeight,
+      align: 'center',
+    });
+    pushLine(data.dateTimeStr, {px: sz(16), align: 'center'});
+    pushStatusIfNeeded(sz(15));
+    pushDivider('dashed', 5);
+
+    const qtyW = Math.ceil(sz(38));
+    for (const item of sale.items) {
+      pushColumnItemRow(
+        String(item.quantity),
+        qtyW,
+        item.name,
+        '',
+        0,
+        sz(19),
+        {c1: meta.boldWeight, c2: meta.regularWeight, c3: meta.regularWeight},
+      );
+      pushGap(3);
+    }
+
+    pushDivider('dotted', 4);
+    pushPair(t.totalUnitsLabel, String(data.totalUnits), {
+      px: sz(19),
+      leftWeight: meta.boldWeight,
+      rightWeight: meta.boldWeight,
+    });
+    pushGap(3);
+    pushLabeledDash(t.cafeClosedDivider, sz(16));
+    pushGap(3);
+    pushLine(data.footerText, {px: sz(17), align: 'center'});
+    pushGap(4);
+    return ops;
+  }
+
+  // =========================================================================
+  // 2. LOJA
+  // =========================================================================
+  if (templateId === 'loja') {
+    pushLine(data.warehouseName, {px: sz(22), weight: meta.boldWeight, align: 'center'});
+    if (data.address) {
+      pushLine(data.address, {px: sz(16), align: 'center'});
+    }
+    if (data.phone) {
+      pushLine(data.phone, {px: sz(16), align: 'center'});
+    }
+    pushGap(6);
+    pushLine(t.lojaReceiptTitle, {px: sz(21), weight: meta.boldWeight, align: 'center'});
+    pushLine(data.dateTimeStr, {px: sz(16), align: 'center'});
+    pushStatusIfNeeded(sz(16));
+    pushGap(7);
+    pushLine(`${t.receiptNoShort}: ${data.receiptNum}`, {px: sz(17)});
+    pushLine(`${t.registerLabel}: ${data.register}`, {px: sz(17)});
+    pushLine(`${t.operatorLabel}: ${data.operator}`, {px: sz(17)});
+    pushGap(7);
+    pushPair(t.lojaItemsCol, t.lojaQtyCol, {
+      px: sz(17),
+      leftWeight: meta.boldWeight,
+      rightWeight: meta.boldWeight,
+    });
+    pushDivider('solid', 4);
+    for (const item of sale.items) {
+      pushPair(item.name, String(item.quantity), {
+        px: sz(17),
+        leftWeight: meta.mediumWeight,
+        rightWeight: meta.boldWeight,
+      });
+      pushGap(4);
+    }
+    pushDivider('solid', 4);
+    pushPair(t.totalUnitsLabel, String(data.totalUnits), {
+      px: sz(18),
+      leftWeight: meta.boldWeight,
+      rightWeight: meta.boldWeight,
+    });
+    pushDivider('solid', 6);
+    pushLine(data.footerText, {px: sz(16), align: 'center'});
+    pushGap(4);
+    return ops;
+  }
+
+  // =========================================================================
+  // 3. RESTAURANTE
+  // =========================================================================
+  if (templateId === 'restaurante') {
+    pushLine(data.warehouseName, {px: sz(20), weight: meta.boldWeight, align: 'center'});
+    if (data.address) {
+      pushLine(data.address, {px: sz(15), align: 'center'});
+    }
+    if (data.phone) {
+      pushLine(`${t.phoneLabel}: ${data.phone}`, {px: sz(15), align: 'center'});
+    }
+    pushGap(6);
+    pushLine(`${t.orderLabel} ${data.receiptNum}`, {
+      px: sz(21),
+      weight: meta.boldWeight,
+      align: 'center',
+    });
+    pushStatusIfNeeded(sz(15));
+    pushGap(6);
+    pushLine(`${t.dateAndTime}: ${data.dateStr} ${data.timeStr}`, {px: sz(15)});
+    pushPair(`${t.operatorLabel}: ${data.operator}`, data.register, {px: sz(15)});
+    pushDivider('double', 5);
+    for (const item of sale.items) {
+      pushPair(item.name, `${item.quantity}x`, {
+        px: sz(17),
+        leftWeight: meta.regularWeight,
+        rightWeight: meta.boldWeight,
+      });
+      pushGap(3);
+    }
+    pushDivider('dashed', 5);
+    pushLine(t.totalItemsLabel(data.itemCount), {px: sz(16)});
+    pushDivider('double', 5);
+    pushPair(t.totalUnitsLabel, String(data.totalUnits), {
+      px: sz(20),
+      leftWeight: meta.boldWeight,
+      rightWeight: meta.boldWeight,
+    });
+    pushGap(6);
+    pushLine(data.footerText, {px: sz(15), align: 'center'});
+    pushGap(4);
+    return ops;
+  }
+
+  // =========================================================================
+  // 4. PAGAMENTO
+  // =========================================================================
+  const statusText = data.isVoided ? t.statusVoidedText : t.statusValidText;
+  pushLine(data.warehouseName.toUpperCase(), {
+    px: sz(18),
+    weight: meta.boldWeight,
+    align: 'center',
+  });
+  pushLine(`*** ${t.pagamentoTitle} ***`, {
+    px: sz(15),
+    weight: meta.boldWeight,
+    align: 'center',
+  });
+  pushStatusIfNeeded(sz(15));
+  pushGap(6);
+  pushPair(`${t.operShortLabel}: ${data.operator}`, data.register, {px: sz(15)});
+  pushPair(`${t.dateLabel}: ${data.dateStr}`, `Nº: ${data.receiptNum}`, {
+    px: sz(15),
+    rightWeight: meta.boldWeight,
+  });
+  pushGap(6);
+
+  const idxColW = Math.ceil(sz(30));
+  const qtyColW = Math.ceil(sz(44));
+  pushColumnItemRow(
+    '#',
+    idxColW,
+    t.productCol,
+    t.lojaQtyCol,
+    qtyColW,
+    sz(16),
+    {c1: meta.boldWeight, c2: meta.boldWeight, c3: meta.boldWeight},
+  );
+  pushDivider('dotted', 3);
+
+  sale.items.forEach((item, idx) => {
+    pushColumnItemRow(
+      String(idx + 1).padStart(2, '0'),
+      idxColW,
+      item.name,
+      String(item.quantity),
+      qtyColW,
+      sz(16),
+      {c1: meta.regularWeight, c2: meta.regularWeight, c3: meta.boldWeight},
+    );
+    pushGap(3);
+  });
+
+  pushDivider('dotted', 4);
+  pushLine(t.pagamentoSummaryTitle, {px: sz(16), weight: meta.boldWeight});
+  pushPair(t.distinctItemsLabel, String(data.itemCount), {px: sz(15)});
+  pushPair(t.totalUnitsLabel, String(data.totalUnits), {
+    px: sz(16),
+    leftWeight: meta.boldWeight,
+    rightWeight: meta.boldWeight,
+  });
+  pushPair(t.statusLabel, statusText, {px: sz(15)});
+  pushGap(6);
+  pushPair(`${t.dateLabel}: ${data.dateStr}`, `${t.timeLabel}: ${data.timeStr}`, {px: sz(15)});
+  pushGap(6);
+  pushLine(data.footerText, {px: sz(15), align: 'center'});
+  pushGap(4);
+  return ops;
 }
 
 export async function renderReceiptToCanvas(
@@ -286,11 +542,17 @@ export async function renderReceiptToCanvas(
   settings: WarehouseSettings,
   lang?: Language,
   isReprint = false,
-  fontOverride?: ReceiptFontStyle,
+  templateOverride?: ReceiptTemplateId,
+  fontSizeOverride?: ReceiptFontSize,
 ): Promise<HTMLCanvasElement> {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
-  const fontStyle = fontOverride ?? settings.receiptFont ?? 'default';
-  await ensureReceiptFontLoaded(fontStyle);
+  const activeTemplate = normalizeReceiptTemplate(
+    templateOverride ?? settings.receiptTemplate,
+  );
+  const activeFontSize = normalizeReceiptFontSize(
+    fontSizeOverride ?? settings.receiptFontSize,
+  );
+  await ensureTemplateFontsLoaded(activeTemplate);
 
   const canvas = document.createElement('canvas');
   canvas.width = PRINT_WIDTH_PX;
@@ -300,14 +562,32 @@ export async function renderReceiptToCanvas(
     throw new Error('Canvas 2D indisponível para renderizar o recibo.');
   }
 
-  const layout = measureReceiptLayout(ctx, sale, settings, activeLang, isReprint, fontStyle);
-  canvas.height = layout.totalHeight;
+  const ops = buildReceiptOps(
+    ctx,
+    sale,
+    settings,
+    activeLang,
+    isReprint,
+    activeTemplate,
+    activeFontSize,
+  );
+  const totalHeight = Math.max(24, ops.reduce((sum, op) => sum + op.height, 0));
+
+  canvas.height = totalHeight;
   const drawCtx = canvas.getContext('2d');
   if (!drawCtx) {
     throw new Error('Canvas 2D indisponível para renderizar o recibo.');
   }
 
-  layout.draw(drawCtx);
+  drawCtx.fillStyle = '#ffffff';
+  drawCtx.fillRect(0, 0, PRINT_WIDTH_PX, totalHeight);
+
+  let y = 0;
+  for (const op of ops) {
+    op.draw(drawCtx, y);
+    y += op.height;
+  }
+
   return canvas;
 }
 
@@ -331,7 +611,7 @@ export function canvasToEscPosRasterBytes(
   const pixels = imageData.data;
   const bytesPerRow = Math.ceil(width / 8);
 
-  // Determine the last row containing any dark pixel to guarantee zero trailing whitespace
+  // Strip trailing completely white rows so the cut happens right after the last line
   let lastInkRow = -1;
   for (let y = height - 1; y >= 0; y--) {
     for (let x = 0; x < width; x++) {
@@ -395,9 +675,17 @@ export async function buildWarehouseReceiptRasterEscPos(
   settings: WarehouseSettings,
   lang?: Language,
   isReprint = false,
-  fontOverride?: ReceiptFontStyle,
+  templateOverride?: ReceiptTemplateId,
+  fontSizeOverride?: ReceiptFontSize,
 ): Promise<Uint8Array> {
-  const canvas = await renderReceiptToCanvas(sale, settings, lang, isReprint, fontOverride);
+  const canvas = await renderReceiptToCanvas(
+    sale,
+    settings,
+    lang,
+    isReprint,
+    templateOverride,
+    fontSizeOverride,
+  );
   return canvasToEscPosRasterBytes(canvas, Boolean(settings.printerHasAutoCut));
 }
 

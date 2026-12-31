@@ -3,6 +3,8 @@ import type {Sale as LegacySale, StoreSettings as LegacySettings} from '../types
 import {
   extractReceiptSequence,
   normalizeReceiptFont,
+  normalizeReceiptFontSize,
+  normalizeReceiptTemplate,
   translations,
   type BackupPayload,
   type Language,
@@ -29,6 +31,10 @@ export const DEFAULT_WAREHOUSE_SETTINGS: WarehouseSettings = {
   migratedFromLegacy: false,
   printerHasAutoCut: false,
   receiptFont: 'default',
+  receiptTemplate: 'cafe',
+  receiptFontSize: 'normal',
+  receiptOperator: 'Balcão',
+  receiptRegister: 'Caixa 1',
 };
 
 class WarehouseDB extends Dexie {
@@ -452,6 +458,140 @@ export async function updateProductWithAudit(input: {
   });
 }
 
+export interface BatchImportProductInput {
+  name: string;
+  category: string;
+  stock: number;
+  minStock?: number;
+}
+
+export interface BatchImportResult {
+  imported: number;
+  updated: number;
+  ignored: number;
+}
+
+function normalizeProductNameKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export async function importProductsBatch(
+  rows: BatchImportProductInput[],
+  duplicateMode: 'skip' | 'update',
+  lang: Language = 'pt',
+): Promise<BatchImportResult> {
+  const t = translations[lang] || translations.pt;
+  const defaultCategory = lang === 'en' ? 'Other' : 'Outros';
+
+  return db.transaction('rw', db.products, db.auditLogs, async () => {
+    const existingProducts = await db.products.toArray();
+    const byName = new Map<string, WarehouseProduct>();
+    for (const p of existingProducts) {
+      const key = normalizeProductNameKey(p.name);
+      if (key && !byName.has(key)) {
+        byName.set(key, p);
+      }
+    }
+
+    let imported = 0;
+    let updated = 0;
+    let ignored = 0;
+    const isoNow = new Date().toISOString();
+
+    for (const raw of rows) {
+      const name = raw.name.trim().replace(/\s+/g, ' ');
+      if (!name) {
+        ignored += 1;
+        continue;
+      }
+
+      const category = (raw.category || '').trim() || defaultCategory;
+      const stock = Math.max(0, Math.floor(Number(raw.stock) || 0));
+      const hasMinStock = raw.minStock !== undefined && Number.isFinite(Number(raw.minStock));
+      const minStock = hasMinStock ? Math.max(0, Math.floor(Number(raw.minStock))) : 5;
+      const key = normalizeProductNameKey(name);
+      const existing = byName.get(key);
+
+      if (existing && existing.id != null) {
+        if (duplicateMode === 'skip') {
+          ignored += 1;
+          continue;
+        }
+
+        const changes: string[] = [];
+        if (existing.category !== category) {
+          changes.push(`${existing.category} → ${category}`);
+        }
+        const stockDelta = stock - existing.stock;
+        if (stockDelta !== 0) {
+          changes.push(`${t.availableStock}: ${existing.stock} → ${stock}`);
+        }
+        const nextMinStock = hasMinStock ? minStock : existing.minStock;
+        if (nextMinStock !== existing.minStock) {
+          changes.push(`${t.minLabel} ${existing.minStock} → ${nextMinStock}`);
+        }
+
+        const updatedProduct: WarehouseProduct = {
+          ...existing,
+          category,
+          stock,
+          minStock: nextMinStock,
+          updatedAt: isoNow,
+        };
+        await db.products.update(existing.id, {
+          category,
+          stock,
+          minStock: nextMinStock,
+          updatedAt: isoNow,
+        });
+        byName.set(key, updatedProduct);
+
+        await db.auditLogs.add({
+          productId: existing.id,
+          productName: existing.name,
+          action: 'update',
+          description:
+            changes.length > 0
+              ? `PDF · ${changes.join(' · ')}`
+              : `PDF · ${t.auditGenericUpdate}`,
+          quantityDelta: stockDelta !== 0 ? stockDelta : undefined,
+          createdAt: isoNow,
+        });
+        updated += 1;
+        continue;
+      }
+
+      const newProduct: WarehouseProduct = {
+        name,
+        category,
+        barcode: '',
+        price: 0,
+        cost: 0,
+        stock,
+        initialStock: stock,
+        minStock,
+        active: true,
+        createdAt: isoNow,
+        updatedAt: isoNow,
+      };
+      const newId = await db.products.add(newProduct);
+      byName.set(key, {...newProduct, id: newId});
+
+      await db.auditLogs.add({
+        productId: newId,
+        productName: name,
+        action: 'create',
+        description: `PDF · ${t.auditInitialCreate(stock)}`,
+        quantityDelta: stock,
+        createdAt: isoNow,
+      });
+      imported += 1;
+    }
+
+    return {imported, updated, ignored};
+  });
+}
+
 export interface WarehouseCheckoutInput {
   items: {
     productId: number;
@@ -727,6 +867,18 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
       receiptCounter: maxSeq,
       language: incomingSettings.language === 'en' ? 'en' : 'pt',
       receiptFont: normalizeReceiptFont(incomingSettings.receiptFont),
+      receiptTemplate: normalizeReceiptTemplate(incomingSettings.receiptTemplate),
+      receiptFontSize: normalizeReceiptFontSize(incomingSettings.receiptFontSize),
+      receiptOperator:
+        typeof incomingSettings.receiptOperator === 'string' &&
+        incomingSettings.receiptOperator.trim()
+          ? incomingSettings.receiptOperator.trim()
+          : DEFAULT_WAREHOUSE_SETTINGS.receiptOperator,
+      receiptRegister:
+        typeof incomingSettings.receiptRegister === 'string' &&
+        incomingSettings.receiptRegister.trim()
+          ? incomingSettings.receiptRegister.trim()
+          : DEFAULT_WAREHOUSE_SETTINGS.receiptRegister,
       seeded: true,
     },
     products,

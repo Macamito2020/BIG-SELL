@@ -1,13 +1,15 @@
-import React, {useMemo, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   Archive,
   Barcode,
   Edit3,
+  FileText,
   Package,
   Plus,
   RotateCcw,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +24,8 @@ import {
   type WarehouseProduct,
 } from '../types/warehouse';
 import {BarcodeScannerModal} from '../components/BarcodeScannerModal';
+import {ImportProductsPdfModal} from '../components/ImportProductsPdfModal';
+import type {ParsedPdfProduct} from '../services/pdfProductImporter';
 import {formatDateTime} from '../utils/format';
 
 interface ProductsViewProps {
@@ -98,7 +102,58 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const [stockEntryQty, setStockEntryQty] = useState('10');
   const [stockEntrySubmitting, setStockEntrySubmitting] = useState(false);
 
+  // Import Products (PDF)
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const [readingPdf, setReadingPdf] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    fileName: string;
+    rows: ParsedPdfProduct[];
+  } | null>(null);
+  const [pdfErrorModal, setPdfErrorModal] = useState<string | null>(null);
+
   const stockEntryProduct = localStockEntryProduct ?? stockEntryRequest ?? null;
+
+  const handleSelectProductsPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setReadingPdf(true);
+    setPdfErrorModal(null);
+    try {
+      const {parseProductsFromPdf, PdfProductImportError} = await import(
+        '../services/pdfProductImporter'
+      );
+      try {
+        const parsedRows = await parseProductsFromPdf(file, lang);
+        setPdfPreview({fileName: file.name, rows: parsedRows});
+      } catch (err) {
+        if (err instanceof PdfProductImportError) {
+          switch (err.code) {
+            case 'NO_TEXT_SCANNED':
+              setPdfErrorModal(t.importPdfScannedError);
+              break;
+            case 'PASSWORD_PROTECTED':
+              setPdfErrorModal(t.importPdfPasswordError);
+              break;
+            case 'NO_PRODUCTS_FOUND':
+              setPdfErrorModal(t.importPdfEmptyError);
+              break;
+            case 'INVALID_PDF':
+            default:
+              setPdfErrorModal(t.importPdfReadError);
+              break;
+          }
+        } else {
+          setPdfErrorModal(t.importPdfReadError);
+        }
+      }
+    } catch {
+      setPdfErrorModal(t.importPdfReadError);
+    } finally {
+      setReadingPdf(false);
+    }
+  };
 
   const closeStockEntryModal = () => {
     setLocalStockEntryProduct(null);
@@ -281,14 +336,32 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               {t.productsLowCount} · {outOfStockCount} {t.productsOutCount}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openNewModal}
-            className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl bg-brand px-5 text-sm font-bold text-white transition-colors hover:bg-brand-700 active:scale-[0.98] whitespace-nowrap"
-          >
-            <Plus className="h-5 w-5" />
-            {t.newProduct}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => pdfInputRef.current?.click()}
+              disabled={readingPdf}
+              className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 transition-colors hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60 whitespace-nowrap"
+            >
+              <Upload className="h-4 w-4 text-brand" />
+              {readingPdf ? t.readingPdfProducts : t.importProductsPdfBtn}
+            </button>
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => void handleSelectProductsPdf(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={openNewModal}
+              className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl bg-brand px-5 text-sm font-bold text-white transition-colors hover:bg-brand-700 active:scale-[0.98] whitespace-nowrap"
+            >
+              <Plus className="h-5 w-5" />
+              {t.newProduct}
+            </button>
+          </div>
         </div>
 
         {/* Low stock banner */}
@@ -700,6 +773,46 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         }}
         onClose={() => setScannerOpen(false)}
       />
+
+      {pdfPreview && (
+        <ImportProductsPdfModal
+          open={true}
+          fileName={pdfPreview.fileName}
+          initialRows={pdfPreview.rows}
+          existingProducts={products}
+          suggestedCategories={suggestedCategories}
+          lang={lang}
+          onClose={() => setPdfPreview(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {pdfErrorModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="animate-modal-zoom w-full max-w-sm space-y-4 rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                <FileText className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900">
+                {t.importProductsPdfBtn}
+              </h3>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-700">{pdfErrorModal}</p>
+            <button
+              type="button"
+              onClick={() => setPdfErrorModal(null)}
+              className="flex h-11 w-full items-center justify-center rounded-xl bg-brand text-sm font-bold text-white hover:bg-brand-700"
+            >
+              {t.understood}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

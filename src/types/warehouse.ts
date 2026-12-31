@@ -27,11 +27,19 @@ export interface WarehouseProduct extends Product {
 
 export type ReceiptFontStyle = 'default' | 'mono' | 'serif' | 'condensed' | 'heavy';
 
+export type ReceiptTemplateId = 'cafe' | 'loja' | 'restaurante' | 'pagamento';
+
+export type ReceiptFontSize = 'small' | 'normal' | 'large';
+
 export interface WarehouseSettings extends StoreSettings {
   language: Language;
   migratedFromLegacy?: boolean;
   printerHasAutoCut?: boolean;
   receiptFont?: ReceiptFontStyle;
+  receiptTemplate?: ReceiptTemplateId;
+  receiptFontSize?: ReceiptFontSize;
+  receiptOperator?: string;
+  receiptRegister?: string;
 }
 
 export interface WarehouseSaleItem {
@@ -192,6 +200,43 @@ export interface TranslationStrings {
   productReactivated: string;
   tapNameForDetails: string;
   stockEntryNote: string;
+  importProductsPdfBtn: string;
+  readingPdfProducts: string;
+  importProductsPdfTitle: string;
+  importProductsPdfSubtitle: string;
+  importPdfFoundCount: (n: number) => string;
+  importPdfSelectedCount: (n: number) => string;
+  importPdfNewCount: (n: number) => string;
+  importPdfDupCount: (n: number) => string;
+  importPdfSelectAll: string;
+  importPdfDeselectAll: string;
+  importPdfDuplicateHeading: string;
+  importPdfDuplicateSkip: string;
+  importPdfDuplicateUpdate: string;
+  importPdfDuplicateBadge: string;
+  importPdfInFileDupBadge: string;
+  importPdfCurrentStock: string;
+  importPdfNamePlaceholder: string;
+  importPdfCategoryPlaceholder: string;
+  importPdfConfirmBtn: (count: number) => string;
+  importPdfImporting: string;
+  importPdfNoRowsSelected: string;
+  importPdfScannedError: string;
+  importPdfEmptyError: string;
+  importPdfReadError: string;
+  importPdfPasswordError: string;
+  importPdfSummaryTitle: string;
+  importPdfSummaryImported: string;
+  importPdfSummaryUpdated: string;
+  importPdfSummaryIgnored: string;
+  importPdfSummaryNote: string;
+  importPdfDoneBtn: string;
+  importPdfRemoveRow: string;
+  importPdfPriceIgnoredNote: string;
+  importPdfNoMatchesHint: string;
+  importPdfStockLabel: string;
+  importPdfMinStockLabel: string;
+  importPdfLowStockCount: (n: number) => string;
 
   // ProductDetailModal
   productDetails: string;
@@ -358,6 +403,46 @@ export interface TranslationStrings {
   receiptFontSerifName: string;
   receiptFontCondensedName: string;
   receiptFontHeavyName: string;
+  receiptTemplateTitle: string;
+  receiptTemplateDesc: string;
+  receiptTemplateCafeName: string;
+  receiptTemplateCafeDesc: string;
+  receiptTemplateLojaName: string;
+  receiptTemplateLojaDesc: string;
+  receiptTemplateRestauranteName: string;
+  receiptTemplateRestauranteDesc: string;
+  receiptTemplatePagamentoName: string;
+  receiptTemplatePagamentoDesc: string;
+  receiptFontSizeLabel: string;
+  receiptFontSizeSmall: string;
+  receiptFontSizeNormal: string;
+  receiptFontSizeLarge: string;
+  receiptTemplatePreviewLabel: string;
+  receiptTemplatePendingSave: string;
+  receiptTemplateSaveBtn: string;
+  receiptTemplateSavedBadge: string;
+  receiptTemplateSavedToast: string;
+  defaultOperator: string;
+  defaultRegister: string;
+  operatorInputLabel: string;
+  registerInputLabel: string;
+  cafeClosedDivider: string;
+  lojaReceiptTitle: string;
+  lojaItemsCol: string;
+  lojaQtyCol: string;
+  registerLabel: string;
+  operatorLabel: string;
+  operShortLabel: string;
+  orderLabel: string;
+  totalUnitsLabel: string;
+  distinctItemsLabel: string;
+  pagamentoTitle: string;
+  pagamentoSummaryTitle: string;
+  timeLabel: string;
+  statusLabel: string;
+  statusValidText: string;
+  statusVoidedText: string;
+  totalItemsLabel: (count: number) => string;
   backupTitle: string;
   backupStats: string;
   persistentStorageOn: string;
@@ -550,6 +635,45 @@ export const translations: Record<Language, TranslationStrings> = {
     productReactivated: 'reactivado.',
     tapNameForDetails: 'Toque para ver detalhes e histórico',
     stockEntryNote: 'Use "Entrada Stock" para somar mercadoria com registo no histórico.',
+    importProductsPdfBtn: 'Importar Produtos (PDF)',
+    readingPdfProducts: 'A ler PDF...',
+    importProductsPdfTitle: 'Pré-visualização de Importação (PDF)',
+    importProductsPdfSubtitle: 'Edite, desmarque e confirme antes de gravar no aparelho.',
+    importPdfFoundCount: (n) => `${n} encontrado(s)`,
+    importPdfSelectedCount: (n) => `${n} seleccionado(s)`,
+    importPdfNewCount: (n) => `${n} novo(s)`,
+    importPdfDupCount: (n) => `${n} já existente(s)`,
+    importPdfSelectAll: 'Marcar todos',
+    importPdfDeselectAll: 'Desmarcar todos',
+    importPdfDuplicateHeading: 'Produtos com o mesmo nome já existem:',
+    importPdfDuplicateSkip: 'Ignorar duplicados',
+    importPdfDuplicateUpdate: 'Actualizar existentes',
+    importPdfDuplicateBadge: 'Já existe',
+    importPdfInFileDupBadge: 'Repetido no PDF',
+    importPdfCurrentStock: 'Actual',
+    importPdfNamePlaceholder: 'Nome do produto',
+    importPdfCategoryPlaceholder: 'Categoria',
+    importPdfConfirmBtn: (count) => `Confirmar Importação (${count})`,
+    importPdfImporting: 'A importar...',
+    importPdfNoRowsSelected: 'Seleccione pelo menos um produto para importar.',
+    importPdfScannedError:
+      'Este PDF não contém texto seleccionável (parece ser uma foto ou documento digitalizado). Exporte um PDF com texto (ex.: a partir do Excel ou Word) e tente novamente.',
+    importPdfEmptyError:
+      'Não foi possível encontrar produtos ou listas válidas neste PDF. Verifique se o ficheiro tem tabelas "N.º, Produto, Preço, Stock" ou um produto por linha.',
+    importPdfReadError: 'Não foi possível ler este ficheiro PDF. Verifique se não está corrompido.',
+    importPdfPasswordError: 'Este PDF está protegido por palavra-passe. Remova a protecção e tente novamente.',
+    importPdfSummaryTitle: 'Importação Concluída',
+    importPdfSummaryImported: 'Importados (novos)',
+    importPdfSummaryUpdated: 'Actualizados',
+    importPdfSummaryIgnored: 'Ignorados',
+    importPdfSummaryNote: 'Nenhum produto existente nem recibo foi apagado.',
+    importPdfDoneBtn: 'Concluir',
+    importPdfRemoveRow: 'Desmarcar produto',
+    importPdfPriceIgnoredNote: 'N.º, preço e stock máximo do PDF são ignorados. Stock vazio fica em 0.',
+    importPdfNoMatchesHint: 'Todos os produtos sem nome válido foram ignorados automaticamente.',
+    importPdfStockLabel: 'Stock actual',
+    importPdfMinStockLabel: 'Stock mínimo',
+    importPdfLowStockCount: (n) => `${n} stock baixo`,
 
     productDetails: 'Detalhes do Produto',
     dateRegistered: 'Data de registo',
@@ -719,6 +843,46 @@ export const translations: Record<Language, TranslationStrings> = {
     receiptFontSerifName: 'Serifada',
     receiptFontCondensedName: 'Condensada',
     receiptFontHeavyName: 'Negrito forte',
+    receiptTemplateTitle: 'Modelo do Recibo',
+    receiptTemplateDesc: 'Escolha entre 4 modelos para 58 mm e PDF. Na impressora térmica Bluetooth, o recibo sai idêntico em imagem (raster ESC/POS).',
+    receiptTemplateCafeName: 'Café',
+    receiptTemplateCafeDesc: 'Centrado, tracejado, quantidade + produto e total de unidades.',
+    receiptTemplateLojaName: 'Loja',
+    receiptTemplateLojaDesc: 'Sem serifa, negrito, tabela Artigos | Qtd com linhas sólidas.',
+    receiptTemplateRestauranteName: 'Restaurante',
+    receiptTemplateRestauranteDesc: 'Monoespaçada, pedido centrado, separadores duplos (====).',
+    receiptTemplatePagamentoName: 'Pagamento',
+    receiptTemplatePagamentoDesc: 'Monoespaçada, título entre ***, blocos em colunas.',
+    receiptFontSizeLabel: 'Tamanho de letra',
+    receiptFontSizeSmall: 'Pequeno',
+    receiptFontSizeNormal: 'Normal',
+    receiptFontSizeLarge: 'Grande',
+    receiptTemplatePreviewLabel: 'Pré-visualização do recibo',
+    receiptTemplatePendingSave: 'Pré-visualização activa — toque em Guardar para aplicar.',
+    receiptTemplateSaveBtn: 'Guardar Preferência',
+    receiptTemplateSavedBadge: 'Preferência guardada no aparelho',
+    receiptTemplateSavedToast: 'Preferências do recibo guardadas com sucesso.',
+    defaultOperator: 'Balcão',
+    defaultRegister: 'Caixa 1',
+    operatorInputLabel: 'Operador (no recibo)',
+    registerInputLabel: 'Caixa / Balcão (no recibo)',
+    cafeClosedDivider: 'Recibo Emitido',
+    lojaReceiptTitle: 'Recibo',
+    lojaItemsCol: 'Artigos',
+    lojaQtyCol: 'Qtd',
+    registerLabel: 'Caixa',
+    operatorLabel: 'Operador',
+    operShortLabel: 'Oper',
+    orderLabel: 'Pedido Nº',
+    totalUnitsLabel: 'Total de unidades',
+    distinctItemsLabel: 'Artigos distintos',
+    pagamentoTitle: 'RECIBO DE LEVANTAMENTO',
+    pagamentoSummaryTitle: 'Detalhe do resumo',
+    timeLabel: 'Hora',
+    statusLabel: 'Estado',
+    statusValidText: 'Válido',
+    statusVoidedText: 'Anulado',
+    totalItemsLabel: (count) => `Total ${count} ${count === 1 ? 'artigo' : 'artigos'}`,
     backupTitle: 'Dados Locais e Cópia de Segurança (PDF)',
     backupStats: 'IndexedDB offline',
     persistentStorageOn: 'Armazenamento persistente protegido',
@@ -906,6 +1070,45 @@ export const translations: Record<Language, TranslationStrings> = {
     productReactivated: 'reactivated.',
     tapNameForDetails: 'Tap to view details and history',
     stockEntryNote: 'Use "Stock Entry" to add incoming stock with history tracking.',
+    importProductsPdfBtn: 'Import Products (PDF)',
+    readingPdfProducts: 'Reading PDF...',
+    importProductsPdfTitle: 'PDF Import Preview',
+    importProductsPdfSubtitle: 'Edit, uncheck, and confirm before saving on this device.',
+    importPdfFoundCount: (n) => `${n} found`,
+    importPdfSelectedCount: (n) => `${n} selected`,
+    importPdfNewCount: (n) => `${n} new`,
+    importPdfDupCount: (n) => `${n} already exist`,
+    importPdfSelectAll: 'Select all',
+    importPdfDeselectAll: 'Deselect all',
+    importPdfDuplicateHeading: 'Products with the same name already exist:',
+    importPdfDuplicateSkip: 'Skip duplicates',
+    importPdfDuplicateUpdate: 'Update existing',
+    importPdfDuplicateBadge: 'Already exists',
+    importPdfInFileDupBadge: 'Duplicate in PDF',
+    importPdfCurrentStock: 'Current',
+    importPdfNamePlaceholder: 'Product name',
+    importPdfCategoryPlaceholder: 'Category',
+    importPdfConfirmBtn: (count) => `Confirm Import (${count})`,
+    importPdfImporting: 'Importing...',
+    importPdfNoRowsSelected: 'Select at least one product to import.',
+    importPdfScannedError:
+      'This PDF contains no selectable text (it appears to be a scanned photo or image). Export a text-based PDF (e.g. from Excel or Word) and try again.',
+    importPdfEmptyError:
+      'No valid products or lists were found in this PDF. Make sure it has tables with "No., Product, Price, Stock" or one product per line.',
+    importPdfReadError: 'Could not read this PDF file. Please verify it is not corrupted.',
+    importPdfPasswordError: 'This PDF is password-protected. Remove the password and try again.',
+    importPdfSummaryTitle: 'Import Complete',
+    importPdfSummaryImported: 'Imported (new)',
+    importPdfSummaryUpdated: 'Updated',
+    importPdfSummaryIgnored: 'Ignored',
+    importPdfSummaryNote: 'No existing products or receipts were deleted.',
+    importPdfDoneBtn: 'Done',
+    importPdfRemoveRow: 'Uncheck product',
+    importPdfPriceIgnoredNote: 'No., price, and max stock from the PDF are ignored. Blank stock defaults to 0.',
+    importPdfNoMatchesHint: 'Rows without a valid product name were automatically skipped.',
+    importPdfStockLabel: 'Current stock',
+    importPdfMinStockLabel: 'Min. stock',
+    importPdfLowStockCount: (n) => `${n} low stock`,
 
     productDetails: 'Product Details',
     dateRegistered: 'Registered on',
@@ -1075,6 +1278,46 @@ export const translations: Record<Language, TranslationStrings> = {
     receiptFontSerifName: 'Serif',
     receiptFontCondensedName: 'Condensed',
     receiptFontHeavyName: 'Heavy Bold',
+    receiptTemplateTitle: 'Receipt Template',
+    receiptTemplateDesc: 'Choose from 4 layouts for 58 mm and PDF. Bluetooth thermal printing renders this exact look as an ESC/POS raster image.',
+    receiptTemplateCafeName: 'Cafe',
+    receiptTemplateCafeDesc: 'Centered, dashed dividers, qty + product and total units.',
+    receiptTemplateLojaName: 'Store',
+    receiptTemplateLojaDesc: 'Sans-serif, bold title, solid-line Items | Qty table.',
+    receiptTemplateRestauranteName: 'Restaurant',
+    receiptTemplateRestauranteDesc: 'Monospace, centered order, double dividers (====).',
+    receiptTemplatePagamentoName: 'Payment',
+    receiptTemplatePagamentoDesc: 'Monospace, *** title, aligned column blocks.',
+    receiptFontSizeLabel: 'Font size',
+    receiptFontSizeSmall: 'Small',
+    receiptFontSizeNormal: 'Normal',
+    receiptFontSizeLarge: 'Large',
+    receiptTemplatePreviewLabel: 'Receipt preview',
+    receiptTemplatePendingSave: 'Preview active — tap Save to apply.',
+    receiptTemplateSaveBtn: 'Save Preference',
+    receiptTemplateSavedBadge: 'Preference saved on device',
+    receiptTemplateSavedToast: 'Receipt preferences saved.',
+    defaultOperator: 'Counter',
+    defaultRegister: 'Register 1',
+    operatorInputLabel: 'Operator (on receipt)',
+    registerInputLabel: 'Register / Counter (on receipt)',
+    cafeClosedDivider: 'Receipt Issued',
+    lojaReceiptTitle: 'Receipt',
+    lojaItemsCol: 'Items',
+    lojaQtyCol: 'Qty',
+    registerLabel: 'Register',
+    operatorLabel: 'Operator',
+    operShortLabel: 'Oper',
+    orderLabel: 'Order #',
+    totalUnitsLabel: 'Total units',
+    distinctItemsLabel: 'Distinct items',
+    pagamentoTitle: 'PICKUP RECEIPT',
+    pagamentoSummaryTitle: 'Summary detail',
+    timeLabel: 'Time',
+    statusLabel: 'Status',
+    statusValidText: 'Valid',
+    statusVoidedText: 'Voided',
+    totalItemsLabel: (count) => `Total ${count} ${count === 1 ? 'item' : 'items'}`,
     backupTitle: 'Local Data & Backup (PDF)',
     backupStats: 'Offline IndexedDB',
     persistentStorageOn: 'Persistent storage protected',
@@ -1213,6 +1456,52 @@ export function normalizeReceiptFont(value?: string): ReceiptFontStyle {
     return value;
   }
   return 'default';
+}
+
+export function normalizeReceiptTemplate(value?: string): ReceiptTemplateId {
+  if (
+    value === 'cafe' ||
+    value === 'loja' ||
+    value === 'restaurante' ||
+    value === 'pagamento'
+  ) {
+    return value;
+  }
+  return 'cafe';
+}
+
+export function normalizeReceiptFontSize(value?: string): ReceiptFontSize {
+  if (value === 'small' || value === 'normal' || value === 'large') {
+    return value;
+  }
+  return 'normal';
+}
+
+const DEFAULT_OPERATORS = new Set(['balcão', 'balcao', 'counter']);
+const DEFAULT_REGISTERS = new Set(['caixa 1', 'register 1']);
+
+export function resolveReceiptOperator(
+  settings: WarehouseSettings,
+  lang: Language,
+): string {
+  const t = translations[lang] || translations.pt;
+  const raw = (settings.receiptOperator || '').trim();
+  if (!raw || DEFAULT_OPERATORS.has(raw.toLowerCase())) {
+    return t.defaultOperator;
+  }
+  return raw;
+}
+
+export function resolveReceiptRegister(
+  settings: WarehouseSettings,
+  lang: Language,
+): string {
+  const t = translations[lang] || translations.pt;
+  const raw = (settings.receiptRegister || '').trim();
+  if (!raw || DEFAULT_REGISTERS.has(raw.toLowerCase())) {
+    return t.defaultRegister;
+  }
+  return raw;
 }
 
 export function resolveReceiptFooterText(

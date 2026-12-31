@@ -1,13 +1,13 @@
 import {
-  formatReceiptNumberPadded,
-  resolveReceiptFooterText,
-  resolveWarehouseDisplayName,
+  normalizeReceiptTemplate,
   translations,
   type Language,
+  type ReceiptFontSize,
+  type ReceiptTemplateId,
   type WarehouseSale,
   type WarehouseSettings,
 } from '../types/warehouse';
-import {formatDateShort, formatTimeShort} from '../utils/format';
+import {buildReceiptViewData} from './receiptTemplates';
 
 const LINE_WIDTH = 32;
 // Minimal feed to advance the last printed line past the blade / serrated tear bar
@@ -76,13 +76,24 @@ function wrapLines(text: string, width = LINE_WIDTH): string[] {
   return lines.length ? lines : [''];
 }
 
-function centerInWidth(text: string, width = LINE_WIDTH): string {
-  const clean = foldAscii(text).trim();
-  if (clean.length >= width) return clean.slice(0, width);
-  const totalPad = width - clean.length;
-  const leftPad = Math.floor(totalPad / 2);
-  const rightPad = totalPad - leftPad;
-  return `${' '.repeat(leftPad)}${clean}${' '.repeat(rightPad)}`;
+function formatPairLine(left: string, right: string, width = LINE_WIDTH): string {
+  const l = foldAscii(left).trim();
+  const r = foldAscii(right).trim();
+  const gap = width - l.length - r.length;
+  if (gap >= 1) {
+    return `${l}${' '.repeat(gap)}${r}`;
+  }
+  const maxLeft = Math.max(4, width - r.length - 1);
+  return `${l.slice(0, maxLeft)} ${r}`;
+}
+
+function formatLabeledDivider(label: string, char = '-', width = LINE_WIDTH): string {
+  const text = ` ${foldAscii(label).trim()} `;
+  if (text.length >= width) return text.slice(0, width);
+  const remaining = width - text.length;
+  const leftLen = Math.floor(remaining / 2);
+  const rightLen = remaining - leftLen;
+  return `${char.repeat(leftLen)}${text}${char.repeat(rightLen)}`;
 }
 
 class EscPosBuilder {
@@ -104,44 +115,19 @@ class EscPosBuilder {
     return this;
   }
 
-  inverse(on: boolean) {
-    this.buf.push(GS, 0x42, on ? 1 : 0);
-    return this;
-  }
-
-  /**
-   * ESC 3 n: line spacing in dots (0..255). Standard default is ~30.
-   */
   lineSpacing(dots: number) {
     const clamped = Math.max(0, Math.min(255, Math.round(dots)));
     this.buf.push(ESC, 0x33, clamped);
     return this;
   }
 
-  resetLineSpacing() {
-    this.buf.push(ESC, 0x32);
-    return this;
-  }
-
-  /**
-   * ESC/POS GS ! n
-   * widthMul / heightMul in 1..8
-   */
-  size(widthMul: number, heightMul: number) {
-    const w = Math.max(0, Math.min(7, widthMul - 1));
-    const h = Math.max(0, Math.min(7, heightMul - 1));
-    this.buf.push(GS, 0x21, (w << 4) | h);
-    return this;
-  }
-
-  resetSize() {
-    this.buf.push(GS, 0x21, 0x00);
-    return this;
-  }
-
   line(text = '') {
     this.buf.push(...encodeText(text), 0x0a);
     return this;
+  }
+
+  pair(left: string, right: string) {
+    return this.line(formatPairLine(left, right));
   }
 
   divider(char = '-') {
@@ -171,80 +157,132 @@ export function buildWarehouseReceiptEscPos(
   settings: WarehouseSettings,
   lang?: Language,
   isReprint = false,
+  templateOverride?: ReceiptTemplateId,
 ): Uint8Array {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
-  const t = translations[activeLang] || translations.pt;
-  const b = new EscPosBuilder().init();
-
-  const warehouseName = resolveWarehouseDisplayName(settings, activeLang);
-  const receiptNum = formatReceiptNumberPadded(sale.receiptNumber, sale.sequenceNumber);
-  const footerText = resolveReceiptFooterText(settings, activeLang);
-  const dateTimeText = `${formatDateShort(sale.createdAt)} - ${formatTimeShort(sale.createdAt)}`;
-
-  // 1. Header: Warehouse name (tight spacing)
-  b.align('center').lineSpacing(26).bold(true);
-  for (const l of wrapLines(warehouseName)) {
-    b.line(l);
-  }
-  b.bold(false);
-
-  if (sale.status === 'voided') {
-    b.bold(true).line(`*** ${t.voidedReceiptBanner} ***`).bold(false);
-    if (sale.voidReason) {
-      for (const l of wrapLines(`${t.reasonLabel}: ${sale.voidReason}`)) {
-        b.line(l);
-      }
-    }
-  } else if (isReprint) {
-    b.bold(true).line(t.reprintNotice).bold(false);
-  }
-
-  // 2. Solid black banner: RECIBO No. / RECEIPT NO.
-  b.align('left').lineSpacing(30);
-  b.inverse(true).bold(true).line(centerInWidth(t.receiptBannerEscPos)).bold(false).inverse(false);
-
-  // 3. Very large receipt number (sized dynamically to fit 58mm / 32 cols cleanly)
-  const numMul =
-    receiptNum.length <= 6 ? 4 : receiptNum.length <= 8 ? 3 : receiptNum.length <= 12 ? 2 : 1;
-  b.resetLineSpacing().align('center').bold(true).size(numMul, numMul).line(receiptNum);
-  b.resetSize().bold(false);
-
-  // 4. Date & time (tight spacing)
-  b.lineSpacing(24).line(dateTimeText);
-
-  // 5. Dashed divider
-  b.align('left').divider('-');
-
-  // 6. Products: qty first, then wrapped name aligned in a clean column
-  const maxQtyLen = sale.items.reduce(
-    (max, item) => Math.max(max, `${item.quantity}x`.length),
-    2,
+  const activeTemplate = normalizeReceiptTemplate(
+    templateOverride ?? settings.receiptTemplate,
   );
-  const qtyColWidth = Math.min(8, maxQtyLen + 1);
-  const nameColWidth = Math.max(12, LINE_WIDTH - qtyColWidth);
+  const t = translations[activeLang] || translations.pt;
+  const data = buildReceiptViewData(sale, settings, activeLang, isReprint);
+  const b = new EscPosBuilder().init().lineSpacing(26);
 
-  for (const item of sale.items) {
-    const qtyLabel = `${item.quantity}x`;
-    const prefix = `${qtyLabel}${' '.repeat(Math.max(1, qtyColWidth - qtyLabel.length))}`;
-    const indent = ' '.repeat(qtyColWidth);
-    const nameLines = wrapLines(item.name, nameColWidth);
-
-    b.line(`${prefix}${nameLines[0]}`);
-    for (let i = 1; i < nameLines.length; i++) {
-      b.line(`${indent}${nameLines[i]}`);
+  const printStatusIfNeeded = () => {
+    if (data.isVoided) {
+      b.align('center').bold(true).line(`*** ${t.voidedReceiptBanner} ***`).bold(false);
+      if (data.voidReason) {
+        for (const l of wrapLines(`${t.reasonLabel}: ${data.voidReason}`)) {
+          b.line(l);
+        }
+      }
+    } else if (data.isReprint) {
+      b.align('center').bold(true).line(t.reprintNotice).bold(false);
     }
+  };
+
+  if (activeTemplate === 'cafe') {
+    b.align('center').bold(true);
+    for (const l of wrapLines(data.warehouseName)) b.line(l);
+    b.bold(false);
+    if (data.address) for (const l of wrapLines(data.address)) b.line(l);
+    if (data.phone) b.line(`${t.phoneLabel}: ${data.phone}`);
+    b.align('left').pair(data.operator, data.register);
+    b.divider('-');
+    b.align('center').bold(true).line(`${t.receiptNoShort} ${data.receiptNum}`).bold(false);
+    b.line(`${data.dateStr} - ${data.timeStr}`);
+    printStatusIfNeeded();
+    b.align('left').divider('-');
+    for (const item of sale.items) {
+      const qtyStr = String(item.quantity).padStart(3, ' ');
+      const lines = wrapLines(item.name, LINE_WIDTH - 5);
+      b.line(`${qtyStr}  ${lines[0]}`);
+      for (let i = 1; i < lines.length; i++) b.line(`     ${lines[i]}`);
+    }
+    b.divider('.');
+    b.bold(true).pair(t.totalUnitsLabel, String(data.totalUnits)).bold(false);
+    b.align('center').line(formatLabeledDivider(t.cafeClosedDivider));
+    for (const l of wrapLines(data.footerText)) b.line(l);
+  } else if (activeTemplate === 'loja') {
+    b.align('center').bold(true);
+    for (const l of wrapLines(data.warehouseName)) b.line(l);
+    b.bold(false);
+    if (data.address) for (const l of wrapLines(data.address)) b.line(l);
+    if (data.phone) b.line(data.phone);
+    b.bold(true).line(t.lojaReceiptTitle).bold(false);
+    b.line(`${data.dateStr} - ${data.timeStr}`);
+    printStatusIfNeeded();
+    b.align('left');
+    b.line(`${t.receiptNoShort}: ${data.receiptNum}`);
+    b.line(`${t.registerLabel}: ${data.register}`);
+    b.line(`${t.operatorLabel}: ${data.operator}`);
+    b.bold(true).pair(t.lojaItemsCol, t.lojaQtyCol).bold(false);
+    b.divider('_');
+    for (const item of sale.items) {
+      const qtyText = String(item.quantity);
+      const nameW = Math.max(12, LINE_WIDTH - qtyText.length - 1);
+      const lines = wrapLines(item.name, nameW);
+      b.pair(lines[0], qtyText);
+      for (let i = 1; i < lines.length; i++) b.line(lines[i]);
+    }
+    b.divider('_');
+    b.bold(true).pair(t.totalUnitsLabel, String(data.totalUnits)).bold(false);
+    b.divider('_');
+    b.align('center');
+    for (const l of wrapLines(data.footerText)) b.line(l);
+  } else if (activeTemplate === 'restaurante') {
+    b.align('center').bold(true);
+    for (const l of wrapLines(data.warehouseName)) b.line(l);
+    b.bold(false);
+    if (data.address) for (const l of wrapLines(data.address)) b.line(l);
+    if (data.phone) b.line(`${t.phoneLabel}: ${data.phone}`);
+    b.bold(true).line(`${t.orderLabel} ${data.receiptNum}`).bold(false);
+    printStatusIfNeeded();
+    b.align('left');
+    b.line(`${t.dateAndTime}: ${data.dateStr} ${data.timeStr}`);
+    b.pair(`${t.operatorLabel}: ${data.operator}`, data.register);
+    b.divider('=');
+    for (const item of sale.items) {
+      const qtyText = `${item.quantity}x`;
+      const nameW = Math.max(12, LINE_WIDTH - qtyText.length - 1);
+      const lines = wrapLines(item.name, nameW);
+      b.pair(lines[0], qtyText);
+      for (let i = 1; i < lines.length; i++) b.line(lines[i]);
+    }
+    b.divider('-');
+    b.line(t.totalItemsLabel(data.itemCount));
+    b.divider('=');
+    b.bold(true).pair(t.totalUnitsLabel, String(data.totalUnits)).bold(false);
+    b.align('center');
+    for (const l of wrapLines(data.footerText)) b.line(l);
+  } else {
+    const statusText = data.isVoided ? t.statusVoidedText : t.statusValidText;
+    b.align('center').bold(true);
+    for (const l of wrapLines(data.warehouseName.toUpperCase())) b.line(l);
+    b.line(`*** ${t.pagamentoTitle} ***`).bold(false);
+    printStatusIfNeeded();
+    b.align('left');
+    b.pair(`${t.operShortLabel}: ${data.operator}`, data.register);
+    b.pair(`${t.dateLabel}: ${data.dateStr}`, `No.: ${data.receiptNum}`);
+    b.bold(true).line(formatPairLine(`#  ${t.productCol}`, t.lojaQtyCol)).bold(false);
+    b.divider('.');
+    sale.items.forEach((item, idx) => {
+      const idxText = String(idx + 1).padStart(2, '0');
+      const qtyText = String(item.quantity);
+      const nameW = Math.max(10, LINE_WIDTH - 4 - qtyText.length);
+      const lines = wrapLines(item.name, nameW);
+      b.pair(`${idxText} ${lines[0]}`, qtyText);
+      for (let i = 1; i < lines.length; i++) b.line(`   ${lines[i]}`);
+    });
+    b.divider('.');
+    b.bold(true).line(t.pagamentoSummaryTitle).bold(false);
+    b.pair(t.distinctItemsLabel, String(data.itemCount));
+    b.bold(true).pair(t.totalUnitsLabel, String(data.totalUnits)).bold(false);
+    b.pair(t.statusLabel, statusText);
+    b.pair(`${t.dateLabel}: ${data.dateStr}`, `${t.timeLabel}: ${data.timeStr}`);
+    b.align('center');
+    for (const l of wrapLines(data.footerText)) b.line(l);
   }
 
-  // 7. Dashed divider
-  b.divider('-');
-
-  // 8. Footer (no trailing blank lines)
-  b.align('center');
-  for (const l of wrapLines(footerText)) {
-    b.line(l);
-  }
-
-  // 9. Minimal advance to clear blade / tear bar; cut ONLY if printer supports auto-cutter
   b.feed(PAPER_CLEAR_FEED_LINES);
   if (settings.printerHasAutoCut) {
     b.cut();
@@ -258,51 +296,45 @@ export async function buildWarehouseReceiptRasterEscPos(
   settings: WarehouseSettings,
   lang?: Language,
   isReprint = false,
-  fontOverride?: import('../types/warehouse').ReceiptFontStyle,
+  templateOverride?: ReceiptTemplateId,
+  fontSizeOverride?: ReceiptFontSize,
 ): Promise<Uint8Array> {
   const {buildWarehouseReceiptRasterEscPos: buildRaster} = await import('./receiptRaster');
-  return buildRaster(sale, settings, lang, isReprint, fontOverride);
+  return buildRaster(sale, settings, lang, isReprint, templateOverride, fontSizeOverride);
 }
 
 export async function buildWarehouseTestPrintRasterEscPos(
   settings: WarehouseSettings,
   lang?: Language,
-  fontOverride?: import('../types/warehouse').ReceiptFontStyle,
+  templateOverride?: ReceiptTemplateId,
+  fontSizeOverride?: ReceiptFontSize,
 ): Promise<Uint8Array> {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
   const {buildWarehouseReceiptRasterEscPos: buildRaster, createSampleReceiptSale} = await import(
     './receiptRaster'
   );
-  return buildRaster(createSampleReceiptSale(activeLang), settings, activeLang, false, fontOverride);
+  return buildRaster(
+    createSampleReceiptSale(activeLang),
+    settings,
+    activeLang,
+    false,
+    templateOverride,
+    fontSizeOverride,
+  );
 }
 
-export function buildWarehouseTestPrintEscPos(
+export async function buildWarehouseTestPrintEscPos(
   settings: WarehouseSettings,
   lang?: Language,
-): Uint8Array {
+  templateOverride?: ReceiptTemplateId,
+): Promise<Uint8Array> {
   const activeLang: Language = lang ?? settings.language ?? 'pt';
-  const t = translations[activeLang] || translations.pt;
-  const warehouseName = resolveWarehouseDisplayName(settings, activeLang);
-  const b = new EscPosBuilder().init();
-
-  b.align('center').lineSpacing(26).bold(true).line(warehouseName).bold(false);
-  b.align('left').lineSpacing(30);
-  b.inverse(true).bold(true).line(centerInWidth(t.printTestTitle)).bold(false).inverse(false);
-  b.resetLineSpacing().align('center').bold(true).size(4, 4).line('000128');
-  b.resetSize().bold(false).lineSpacing(24);
-  const nowIso = new Date().toISOString();
-  b.line(`${formatDateShort(nowIso)} - ${formatTimeShort(nowIso)}`);
-  b.align('left').divider('-');
-  b.line(t.printTestWidth);
-  b.line('10x Cimento 50 kg');
-  b.line('4x  Tubo PVC 110 mm (6 m)');
-  b.divider('-');
-  b.align('center').bold(true).line(t.printTestReady).bold(false);
-
-  b.feed(PAPER_CLEAR_FEED_LINES);
-  if (settings.printerHasAutoCut) {
-    b.cut();
-  }
-
-  return b.build();
+  const {createSampleReceiptSale} = await import('./receiptRaster');
+  return buildWarehouseReceiptEscPos(
+    createSampleReceiptSale(activeLang),
+    settings,
+    activeLang,
+    false,
+    templateOverride,
+  );
 }
